@@ -240,7 +240,14 @@ a{color:var(--accent)}
 /* ---------- odontograma ---------- */
 .arcada{margin-top:10px;background:var(--surface-2);border:1px solid var(--line);
   border-radius:var(--r);padding:6px;overflow-x:auto}
-.arcada svg{width:100%;min-width:620px;height:auto;display:block}
+.arcada svg{width:100%;height:auto;display:block}
+/* v90 — "pelo celular é preciso arrastar pro lado". Eram duas larguras
+   mínimas (620px no CSS e 78% da largura do desenho no próprio SVG):
+   o desenho nunca encolhia abaixo disso. Agora ele escala pela viewBox e
+   cabe na largura; deitado, cabe também na altura. */
+.arcada{overflow-x:visible}
+.od-girar{display:none;font-size:10.5px;color:var(--ink-3);text-align:center;margin-top:4px}
+@media (orientation:portrait) and (max-width:560px){ .od-girar{display:block} }
 .numdente{font-family:var(--f-mono);font-size:13px;font-weight:600;fill:var(--ink-2)}
 .rotArco{font-size:11px;fill:var(--ink-3);letter-spacing:.14em;text-transform:uppercase}
 .face{cursor:pointer;transition:opacity .12s}
@@ -1206,6 +1213,20 @@ html[data-toque="sim"] .item:hover{border-color:var(--line)}
 .tab .badge-n{position:absolute;top:4px;right:6px;min-width:18px;height:18px;padding:0 5px;
   border-radius:9px;background:var(--warn);color:#fff;font-size:11px;font-weight:700;
   line-height:18px;text-align:center;pointer-events:none}
+/* v90 — celular deitado: desenho ao lado do painel, cabendo na altura */
+@media (orientation:landscape) and (max-height:560px){
+  .arcada svg{max-height:calc(100dvh - 96px)}
+  .od-palco{flex-direction:row}
+  .od-cena{min-height:0}
+  .od-lado{width:38%;max-width:320px;max-height:none;border-top:none;
+    border-left:1px solid var(--line)}
+  .od-barra{padding:6px 12px}
+  .od-2d{padding:6px 8px}
+  .od-2d .card{margin-top:0;padding:8px}
+  .od-2d .legenda, .od-2d .card > .row{display:none}
+  .od-2d .arcada{margin-top:4px}
+  .od-2d .arcada svg{max-height:calc(100dvh - 128px)}
+}
 </style>
 
 <!-- ============ LOGIN ============ -->
@@ -1909,7 +1930,7 @@ function enderecoPac(p){
 const UFS_PAC = ["AC","AL","AP","AM","BA","CE","DF","ES","GO","MA","MT","MS","MG",
   "PA","PB","PR","PE","PI","RJ","RN","RS","RO","RR","SC","SP","SE","TO"];
 
-const VERSAO = "v89 · 27/11/2026";
+const VERSAO = "v90 · 02/12/2026";
 
 const BACKEND = {
   url: "https://oqncwkwduiniiubklhwk.supabase.co",
@@ -5545,8 +5566,7 @@ function quadroOdonto(supO, infO, decSup, decInf, esperados, estados){
   if(yDecInf!==null) fileiraDec(cDecI, yDecInf, false, yDecInf - vlDI*ESC2D/2 - 4, vlDI);
 
   return `<svg viewBox="0 0 ${Math.round(W)} ${Math.round(H)}" id="svgArcada" role="img"
-      aria-label="Odontograma — vista vestibular e oclusal das duas arcadas"
-      style="min-width:${Math.round(W*0.78)}px">
+      aria-label="Odontograma — vista vestibular e oclusal das duas arcadas">
     <text x="${MARG}" y="16" class="rotArco" text-anchor="start">direita do paciente</text>
     <text x="${(W/2).toFixed(0)}" y="16" class="rotArco" text-anchor="middle">superior</text>
     <text x="${(W-MARG).toFixed(0)}" y="16" class="rotArco" text-anchor="end">esquerda</text>
@@ -5631,6 +5651,7 @@ function desenharOdontograma(pac, naJanela){
       <div class="arcada">
         ${svg}
       </div>
+      <div class="od-girar">Gire o celular para ver o odontograma maior.</div>
       <div class="legenda">
         ${CONDICOES.filter(c=>c[0]!=="higido"&&c[0]!=="outro").map(([k,rot,cor])=>
           `<span><i style="background:${cor}"></i>${rot}</span>`).join("")}
@@ -7847,6 +7868,7 @@ function editarPaciente(id){
   mascarar("#edTel", fmtCel);
   mascarar("#edRg", fmtRg);
   mascarar("#edCep", fmtCep);
+  ligarCep("#edCep", {log:"#edLog", bairro:"#edBairro", cidade:"#edCidade", uf:"#edUf", num:"#edNum"});
   $("#edCancelar").addEventListener("click", ()=>{
     if(novo){ pacAberto=null; renderPacientes(); } else abrirPaciente(id);
   });
@@ -11465,6 +11487,7 @@ function ligarConfig(){
   mascarar("#cTel",  fmtFone);
   mascarar("#cCnpj", fmtCnpjMask);
   mascarar("#cCep",  fmtCep);
+  ligarCep("#cCep", {log:"#cLog", bairro:"#cBairro", cidade:"#cCidade", uf:"#cUf", num:"#cNum"});
 
   const cs = $("#cSalvar");
   if(cs) cs.addEventListener("click", async ()=>{
@@ -12091,7 +12114,52 @@ function htmlFilaExclusao(semHistorico){
     + 'Ver o relatório completo de exclusões</button></details>' : "");
 }
 
-const ROTULO_TIPO_EXC = x => x.tabela === "cobrancas" ? "Cobrança" : "Despesa";
+const ROTULO_TIPO_EXC = x => ({cobrancas:"Cobrança", pagamentos:"Pagamento",
+  cobranca_itens:"Item de cobrança"})[x.tabela] || "Despesa";
+
+/* v90 — "o Dr. Leonardo proprietário pode excluir sem 2ª aprovação, porém
+   obrigatória justificativa". Só o perfil dentista-proprietário: o
+   administrador comum continua na regra dos quatro olhos. Quem decide de
+   verdade é o banco (excluir_direto confere perfil_atual()). */
+const ehProprietario = () => !!usuario && usuario.perfil === "DentistaProprietario";
+const ROTULO_EXCLUIR = () => ehProprietario() ? "excluir" : "pedir exclusão";
+
+async function excluirDireto(tabela, id, oQue, escopo, depois){
+  let motivo = "", aviso = "";
+  for(;;){
+    motivo = prompt(aviso + "EXCLUIR DEFINITIVAMENTE — sem segunda aprovação.\n\n" + oQue
+      + "\n\nJustificativa (obrigatória). Fica registrada no banco e no relatório de "
+      + "exclusões, com o seu nome. Não dá para desfazer.", motivo);
+    if(motivo === null) return false;
+    motivo = motivo.trim();
+    if(motivo.length >= 5) break;
+    aviso = "⚠ A justificativa é obrigatória (mínimo de 5 letras).\n\n";
+  }
+  if(MODO === "nuvem"){
+    const ok = await naNuvem(async ()=>{
+      await DB.rest("POST","rpc/excluir_direto",
+        {p_tabela:tabela, p_id:String(id), p_motivo:motivo, p_escopo:escopo||"linha"});
+      await DB.carregarCaixa();
+      if(tabela === "cobranca_itens" || tabela === "cobrancas") await DB.carregarComposicao();
+    }, "exclusão");
+    if(!ok) return false;
+  }else{
+    if(tabela === "pagamentos"){
+      S.pagamentos = (S.pagamentos||[]).filter(x=>x.id!==id);
+      S.parcelas = (S.parcelas||[]).filter(x=>x.pagamento_id!==id);
+    }else if(tabela === "cobranca_itens"){
+      S.cobItens = (S.cobItens||[]).filter(x=>String(x.id)!==String(id));
+    }else if(tabela === "cobrancas"){
+      S.cobrancas = (S.cobrancas||[]).filter(x=>x.id!==id);
+    }
+    save();
+  }
+  if(tabela === "despesas") despForm = null;
+  if(typeof depois === "function") depois();
+  else renderFinanceiro();
+  toast("Excluído. A justificativa ficou no relatório de exclusões.");
+  return true;
+}
 
 /* ---------- v88: relatório de exclusões ----------
    "deixar justificativa e anotado no banco e no relatório". Todo pedido
@@ -12184,8 +12252,9 @@ async function conferirExclusoes(){
 setInterval(conferirExclusoes, 3*60*1000);
 document.addEventListener("visibilitychange", ()=>{ if(!document.hidden) conferirExclusoes(); });
 
-async function pedirExclusao(escopo, id, oQue, tabela){
-  const ehCob = tabela === "cobrancas";
+async function pedirExclusao(escopo, id, oQue, tabela, depois){
+  if(ehProprietario()) return excluirDireto(tabela || "despesas", id, oQue, escopo, depois);
+  const ehCob = tabela === "cobrancas", ehPag = tabela === "pagamentos";
   let motivo = "", aviso = "";
   for(;;){
     motivo = prompt(aviso + "Justifique a exclusão — obrigatório. Fica registrado no banco "
@@ -12199,13 +12268,14 @@ async function pedirExclusao(escopo, id, oQue, tabela){
   }
   const ok = await naNuvem(async ()=>{
     if(ehCob) await DB.rest("POST","rpc/solicitar_exclusao_cobranca", {p_id:id, p_motivo:motivo});
+    else if(ehPag) await DB.rest("POST","rpc/solicitar_exclusao_pagamento", {p_id:id, p_motivo:motivo});
     else      await DB.rest("POST","rpc/solicitar_exclusao_despesa",
                 {p_id:id, p_escopo:escopo, p_motivo:motivo});
     await DB.carregarCaixa();
   }, "pedido de exclusão");
   if(!ok) return;
-  if(!ehCob) despForm = null;
-  renderFinanceiro();
+  if(!ehCob && !ehPag) despForm = null;
+  if(typeof depois === "function") depois(); else renderFinanceiro();
   toast("Pedido enviado com a justificativa. Um administrador precisa aprovar para apagar.");
 }
 
@@ -12523,14 +12593,18 @@ function htmlDespForm(d){
        relatório para sempre. */
     + (nova ? "" : '<div class="rowbtns" style="margin-top:4px">'
         + '<button class="minibtn" id="dsExcluir" style="color:var(--crit)">'
-        + 'Pedir exclusão deste lançamento</button>'
+        + (ehProprietario() ? 'Excluir este lançamento' : 'Pedir exclusão deste lançamento')+'</button>'
         + (d.parcela_de>1 ? '<button class="minibtn" id="dsExcluirSerie" '
-            + 'style="color:var(--crit)">Pedir exclusão das '+d.parcela_de
+            + 'style="color:var(--crit)">'+(ehProprietario()?'Excluir as ':'Pedir exclusão das ')+d.parcela_de
             + ' parcelas</button>' : "")
         + '</div>'
-        + '<div class="stage">Exclusão passa por aprovação: o pedido vai para um '
-        + 'administrador ou para o dentista-proprietário, e <b>quem pede não '
-        + 'aprova</b>. Até lá o lançamento continua valendo no caixa.</div>')
+        + (ehProprietario()
+          ? '<div class="stage">Como dentista-proprietário, você exclui sem segunda '
+            + 'aprovação — mas a <b>justificativa é obrigatória</b> e fica no relatório '
+            + 'de exclusões com o seu nome.</div>'
+          : '<div class="stage">Exclusão passa por aprovação: o pedido vai para um '
+            + 'administrador ou para o dentista-proprietário, e <b>quem pede não '
+            + 'aprova</b>. Até lá o lançamento continua valendo no caixa.</div>'))
     + '<div class="stage">Competência e pagamento são datas diferentes de propósito: a '
     + 'energia de março chega em abril e é custo de março. O relatório por competência '
     + 'mostra o custo do mês; o fluxo de caixa mostra quando o dinheiro sai.</div>'
@@ -12934,7 +13008,7 @@ function htmlCobrancas(){
             + (!pode("despesas") ? ""
                : pedidaExc.has(c.id) ? ' <span class="pill warn">exclusão pedida</span>'
                : ' <button class="minibtn" data-cbexcluir="'+esc(c.id)+'" style="color:var(--crit)">'
-                 + 'pedir exclusão</button>')
+                 + ROTULO_EXCLUIR()+'</button>')
             + '</td></tr>';
         }).join("")
       + '</tbody><tfoot><tr><td colspan="3">Total</td>'
@@ -15590,6 +15664,10 @@ function renderCaixa(pacId){
             parcelasDoPlano(c.id).length?"Editar plano":"Plano de pagamento"}</button>
         </div>`:(pode("lancaCobranca")&&falta>0?`<div class="rowbtns" style="flex-basis:100%">
           <button class="minibtn" data-pagar="${c.id}">Receber ${fmtBRL(falta)}</button></div>`:"")}
+        ${pode("lancaCobranca")?`<div class="rowbtns" style="flex-basis:100%">
+          <button class="minibtn" data-cbcorr="${c.id}">Corrigir valores</button>
+          ${pode("despesas")?`<button class="minibtn" data-cbexcl="${c.id}" style="color:var(--crit)">${
+            ehProprietario()?"Excluir cobrança":"Pedir exclusão"}</button>`:""}</div>`:""}
         ${quitarAberto===c.id && falta>0 ? htmlQuitar(c, falta) : ""}
         ${planoAberto===c.id ? htmlPlano(c) : ""}
       </div>`;
@@ -15606,6 +15684,164 @@ function renderCaixa(pacId){
     compAberta = compAberta === b.dataset.comp ? null : b.dataset.comp;
     renderCaixa(pacId);
   }));
+  const depois = ()=>{ renderCaixa(pacId); renderFinanceiro(); };
+  box.querySelectorAll("button[data-cbcorr]").forEach(b=>
+    b.addEventListener("click", ()=>formCorrigirCobranca(pacId, b.dataset.cbcorr)));
+  box.querySelectorAll("button[data-cbexcl]").forEach(b=>b.addEventListener("click", ()=>{
+    const c = (S.cobrancas||[]).find(x=>x.id===b.dataset.cbexcl); if(!c) return;
+    const pago = cent(pagamentosDe(c.id).reduce((a,x)=>a+Number(x.valor||0),0));
+    pedirExclusao("linha", c.id, "Cobrança: "+(c.descricao||"cobrança")+" — "+fmtBRL(c.valor)
+      + (pago>0 ? " (já tem "+fmtBRL(pago)+" recebido, que sai junto)" : ""), "cobrancas", depois);
+  }));
+  box.querySelectorAll("button[data-pgcorr]").forEach(b=>
+    b.addEventListener("click", ()=>formPagamento(pacId, b.dataset.cob, b.dataset.pgcorr)));
+  box.querySelectorAll("button[data-pgexcl]").forEach(b=>b.addEventListener("click", ()=>{
+    const pg = (S.pagamentos||[]).find(x=>x.id===b.dataset.pgexcl); if(!pg) return;
+    pedirExclusao("linha", pg.id, "Pagamento de "+fmtBRL(pg.valor)+" ("+(ROTULO_FORMA[pg.forma_enum]||pg.forma_enum)
+      + ") em "+fmtData((pg.pago_em||"").slice(0,10)), "pagamentos", depois);
+  }));
+}
+
+/* v90 — "os valores podem ser lançados errados e preciso poder corrigir,
+   ou ajustar o fluxo de pagamento por acordos futuros com o paciente".
+   Cobrança COM itens: o valor é a soma deles (gatilho somar_itens no
+   banco), então se corrige item a item. Cobrança sem itens: o valor se
+   corrige direto. O banco recalcula a situação (paga/parcial/aberta) e a
+   auditoria guarda o antes e o depois com autor e hora. */
+function formCorrigirCobranca(pacId, cobId){
+  const cob = (S.cobrancas||[]).find(x=>x.id===cobId); if(!cob) return;
+  const itens = (S.cobItens||[]).filter(x=>x.cobranca_id===cobId).sort((a,b)=>a.ordem-b.ordem);
+  const pago = cent(pagamentosDe(cobId).reduce((a,x)=>a+Number(x.valor||0),0));
+  const plano = parcelasDoPlano(cobId);
+  const dents = (S.usuarios||[]).filter(u=>temTabelaPropria(u) && u.ativo!==false);
+  const num = v => String(cent(Number(v||0))).replace(".",",");
+  const c = $("#caixaCard"); c.hidden = false;
+  c.innerHTML = `
+    <div class="eyebrow">Corrigir cobrança — ${esc(cob.descricao||"cobrança")}</div>
+    <div style="display:flex;flex-direction:column;gap:10px;margin-top:8px">
+      <div class="field"><label for="ccDesc">Descrição</label>
+        <input id="ccDesc" value="${esc(cob.descricao||"")}"></div>
+      <div class="grid2">
+        <div class="field"><label for="ccValor">Valor (R$)</label>
+          <input id="ccValor" inputmode="decimal" class="mono" value="${num(cob.valor)}"
+            ${itens.length?'disabled title="soma dos itens abaixo"':""}></div>
+        <div class="field"><label for="ccVenc">Vencimento</label>
+          <input id="ccVenc" type="date" value="${cob.vencimento||""}"></div>
+      </div>
+      ${dents.length>1?`<div class="field"><label for="ccDent">Dentista responsável</label>
+        <select id="ccDent"><option value="">—</option>${
+          cob.dentista_id && !dents.some(u=>u.id===cob.dentista_id)
+            ? `<option value="${cob.dentista_id}" selected>${esc(((S.usuarios||[]).find(u=>u.id===cob.dentista_id)||{}).nome
+                || "dentista atual")} (não está mais ativo)</option>` : ""}${dents.map(u=>`<option value="${u.id}"${
+          cob.dentista_id===u.id?" selected":""}>${esc(u.nome)}</option>`).join("")}</select></div>`:""}
+      ${itens.length?`<div class="eyebrow" style="margin-top:2px">Itens — o valor da cobrança é a soma</div>
+        <!-- um cartão por item, não tabela: no celular a coluna do valor
+             unitário — o campo que mais se corrige — ficava fora da tela -->
+        <div style="display:flex;flex-direction:column;gap:8px">
+          ${itens.map(x=>`<div class="stage" style="margin:0;padding:8px 10px">
+            <div class="field"><label>Item</label>
+              <input data-ccid="${x.id}" data-cc="descricao" value="${esc(x.descricao||"")}"></div>
+            <div style="display:grid;grid-template-columns:70px 1fr 1fr;gap:8px;align-items:end;margin-top:6px">
+              <div class="field"><label>Qtd</label>
+                <input data-ccid="${x.id}" data-cc="quantidade" inputmode="decimal" class="mono"
+                  value="${String(Number(x.quantidade||1)).replace(".",",")}"></div>
+              <div class="field"><label>Unitário (R$)</label>
+                <input data-ccid="${x.id}" data-cc="valor_unitario" inputmode="decimal" class="mono"
+                  value="${num(x.valor_unitario)}"></div>
+              <div class="field"><label>Total</label>
+                <div class="mono" data-cctot="${x.id}" style="padding:9px 0;font-weight:700">${fmtBRL(x.valor_total)}</div></div>
+            </div>
+            ${itens.length>1 && ehProprietario()?`<div class="rowbtns" style="margin-top:6px">
+              <button class="minibtn" data-ccdel="${x.id}" style="color:var(--crit)">excluir item</button></div>`:""}
+          </div>`).join("")}
+          <div style="display:flex;justify-content:space-between;font-weight:700;padding:0 4px">
+            <span>Total</span><span class="mono" id="ccSoma">${fmtBRL(cob.valor)}</span></div>
+        </div>
+        <small style="color:var(--ink-3)">${ehProprietario()
+          ? "Serviço que não foi feito: use <b>excluir item</b> — a justificativa fica no relatório de exclusões."
+          : "Serviço que não foi feito sai por exclusão, que é do dentista-proprietário — peça a ele."}</small>`:""}
+      <div id="ccAviso" class="stage"></div>
+      <div class="row"><button class="btn primary" style="flex:1" id="ccSalvar">Salvar correção</button>
+        <button class="btn" id="ccCancelar">Cancelar</button></div>
+    </div>`;
+
+  const lerItens = ()=> itens.map(x=>{
+    const g = k => c.querySelector(`[data-ccid="${x.id}"][data-cc="${k}"]`);
+    const q = numBR(g("quantidade").value), u = numBR(g("valor_unitario").value);
+    return {x, descricao:g("descricao").value.trim(), quantidade:q, valor_unitario:u,
+            total: cent((q||0)*(u||0))};
+  });
+  const novoValor = ()=> itens.length ? cent(lerItens().reduce((a,i)=>a+i.total,0)) : numBR($("#ccValor").value);
+  const avisar = ()=>{
+    if(itens.length) lerItens().forEach(i=>{
+      const td = c.querySelector(`[data-cctot="${i.x.id}"]`); if(td) td.textContent = fmtBRL(i.total); });
+    const v = novoValor();
+    if(itens.length){ $("#ccSoma").textContent = fmtBRL(v); $("#ccValor").value = num(v); }
+    const somaPlano = cent(plano.reduce((a,p)=>a+Number(p.valor||0),0));
+    const av = [];
+    if(v < pago - 0.005) av.push(`O paciente já pagou <b>${fmtBRL(pago)}</b>, mais do que o novo valor —
+      ficam <b>${fmtBRL(cent(pago-v))}</b> a favor dele. Corrija ou exclua o pagamento se foi lançado a mais.`);
+    else if(pago > 0) av.push(`Já recebido: <b>${fmtBRL(pago)}</b> · passa a faltar <b>${fmtBRL(cent(v-pago))}</b>.`);
+    if(plano.length && Math.abs(somaPlano - v) > 0.005) av.push(`O plano de pagamento soma <b>${fmtBRL(somaPlano)}</b>
+      e a cobrança vai valer <b>${fmtBRL(v)}</b>. Depois de salvar, ajuste em <b>Editar plano</b>.`);
+    $("#ccAviso").innerHTML = av.join("<br>") || "A alteração fica na auditoria com o seu nome e a hora.";
+  };
+  c.querySelectorAll("input").forEach(el=>el.addEventListener("input", avisar));
+  avisar();
+
+  $("#ccCancelar").addEventListener("click", ()=>{ c.hidden = true; });
+  c.querySelectorAll("button[data-ccdel]").forEach(b=>b.addEventListener("click", ()=>{
+    const x = itens.find(i=>String(i.id)===b.dataset.ccdel); if(!x) return;
+    if(!ehProprietario()){
+      toast("Só o dentista-proprietário exclui item. Zere o valor unitário para tirá-lo da conta.");
+      return;
+    }
+    excluirDireto("cobranca_itens", x.id, "Item \""+x.descricao+"\" — "+fmtBRL(x.valor_total)
+      + " da cobrança "+(cob.descricao||""), "linha", ()=>{ renderCaixa(pacId); formCorrigirCobranca(pacId, cobId); });
+  }));
+
+  $("#ccSalvar").addEventListener("click", async ()=>{
+    const desc = $("#ccDesc").value.trim();
+    const venc = $("#ccVenc").value || null;
+    const dent = $("#ccDent") ? ($("#ccDent").value || null) : undefined;
+    const lidos = itens.length ? lerItens() : [];
+    if(lidos.some(i=>!(i.quantidade>0))){ toast("Quantidade precisa ser maior que zero."); return; }
+    if(lidos.some(i=>!(i.valor_unitario>=0))){ toast("Valor unitário inválido."); return; }
+    if(lidos.some(i=>!i.descricao)){ toast("Todo item precisa de descrição."); return; }
+    const v = novoValor();
+    if(!itens.length && !(v>=0)){ toast("Informe o valor."); $("#ccValor").focus(); return; }
+
+    const campos = {};
+    if(desc !== (cob.descricao||"")) campos.descricao = desc || null;
+    if((venc||null) !== (cob.vencimento||null)) campos.vencimento = venc;
+    if(!itens.length && Math.abs(v - Number(cob.valor)) > 0.004) campos.valor = v;
+    if(dent !== undefined && dent !== (cob.dentista_id||null)) campos.dentista_id = dent;
+    const mudados = lidos.filter(i=> i.descricao !== (i.x.descricao||"")
+      || Math.abs(i.quantidade - Number(i.x.quantidade)) > 0.0001
+      || Math.abs(i.valor_unitario - Number(i.x.valor_unitario)) > 0.004);
+    if(!Object.keys(campos).length && !mudados.length){ toast("Nada mudou."); return; }
+    if(v < pago - 0.005 && !confirm("O novo valor ("+fmtBRL(v)+") fica abaixo do que o paciente já pagou ("
+        + fmtBRL(pago)+"). Salvar assim?")) return;
+
+    if(MODO==="nuvem"){
+      const ok = await naNuvem(async ()=>{
+        if(Object.keys(campos).length) await DB.rest("PATCH","cobrancas?id=eq."+cobId, campos);
+        for(const i of mudados)
+          await DB.rest("PATCH","cobranca_itens?id=eq."+i.x.id,
+            {descricao:i.descricao, quantidade:i.quantidade, valor_unitario:i.valor_unitario, origem:"manual"});
+        await DB.carregarCaixa(); await DB.carregarComposicao();
+      }, "correção da cobrança");
+      if(!ok) return;
+    }else{
+      Object.assign(cob, campos);
+      mudados.forEach(i=>Object.assign(i.x, {descricao:i.descricao, quantidade:i.quantidade,
+        valor_unitario:i.valor_unitario, valor_total:i.total, origem:"manual"}));
+      if(itens.length) cob.valor = v;
+      save();
+    }
+    c.hidden = true; renderCaixa(pacId); renderFinanceiro();
+    toast("Cobrança corrigida: "+fmtBRL(v)+".");
+  });
 }
 
 function htmlPagamento(pg, ver){
@@ -15627,6 +15863,8 @@ function htmlPagamento(pg, ver){
       <button class="minibtn" data-nf="${pg.id}">${pg.nota_fiscal?"Ver dados da NF":"Dados para a NF"}</button>
       <span class="mono" style="font-size:11px;color:var(--ink-3)">${fmtData((pg.pago_em||"").slice(0,10))}${
         pg.nsu?" · NSU "+pg.nsu:""}</span>
+      ${pode("despesas")?`<button class="minibtn" data-pgcorr="${pg.id}" data-cob="${pg.cobranca_id}">corrigir</button>
+        <button class="minibtn" data-pgexcl="${pg.id}" style="color:var(--crit)">${ROTULO_EXCLUIR()}</button>`:""}
     </div>
     ${ver?`<div style="margin-top:5px;font-size:12px;color:var(--ink-2)">
       taxa ${fmtBRL(pg.taxa ?? (proj?proj.taxa:null))}${
@@ -16033,14 +16271,16 @@ function formCobranca(pacId){
   });
 }
 
-function formPagamento(pacId, cobId){
+function formPagamento(pacId, cobId, pgId){
   const cob = (S.cobrancas||[]).find(x=>x.id===cobId); if(!cob) return;
-  const pgs = pagamentosDe(cobId);
+  /* v90 — com pgId o mesmo formulário corrige um pagamento já lançado */
+  const edit = pgId ? (S.pagamentos||[]).find(x=>x.id===pgId) : null;
+  const pgs = pagamentosDe(cobId).filter(x=>!edit || x.id!==edit.id);
   const falta = cent(Number(cob.valor) - pgs.reduce((a,x)=>a+Number(x.valor||0),0));
   const c = $("#caixaCard"); c.hidden=false;
   const ver = pode("projecao");
   c.innerHTML = `
-    <div class="eyebrow">Registrar pagamento — ${cob.descricao||"cobrança"}</div>
+    <div class="eyebrow">${edit?"Corrigir pagamento":"Registrar pagamento"} — ${cob.descricao||"cobrança"}</div>
     <div style="display:flex;flex-direction:column;gap:10px;margin-top:8px">
       <div class="grid2">
         <div class="field"><label for="pgValor">Valor recebido (R$)</label>
@@ -16100,9 +16340,32 @@ function formPagamento(pacId, cobId){
       <div class="field"><label for="pgObs">Observação</label>
         <input id="pgObs" placeholder="opcional"></div>
       <div id="pgPrev" class="stage"></div>
-      <div class="row"><button class="btn primary" style="flex:1" id="pgSalvar">Registrar pagamento</button>
+      ${edit?`<div class="stage" id="pgAvisoEdit">Corrigir valor, forma, parcelas, data, maquininha ou bandeira
+        <b>recalcula as parcelas de recebimento</b> deste pagamento — conciliações marcadas à mão nelas
+        são refeitas. A alteração fica na auditoria com o seu nome e a hora.</div>`:""}
+      <div class="row"><button class="btn primary" style="flex:1" id="pgSalvar">${edit?"Salvar correção":"Registrar pagamento"}</button>
         <button class="btn" id="pgCancelar">Cancelar</button></div>
     </div>`;
+
+  if(edit){
+    const por = (id, v) => { const el = $("#"+id); if(el && v !== undefined && v !== null) el.value = v; };
+    por("pgValor", String(cent(Number(edit.valor))).replace(".",","));
+    por("pgData", (edit.pago_em||"").slice(0,10));
+    por("pgForma", edit.forma_enum);
+    por("pgParc", String(edit.parcelas||1));
+    por("pgBand", edit.bandeira||"");
+    por("pgMaq", edit.maquininha_id||"");
+    por("pgConta", edit.conta_id||"");
+    por("pgNF", edit.nota_fiscal ? "sim" : "nao");
+    por("pgNFNum", edit.nota_numero||"");
+    /* sem data gravada, o campo fica vazio — o padrão "hoje" do formulário
+       novo viraria uma data de emissão que ninguém informou */
+    const nfd = $("#pgNFData");
+    if(nfd) nfd.value = edit.nota_emitida_em ? String(edit.nota_emitida_em).slice(0,10) : "";
+    por("pgNsu", edit.nsu||"");
+    por("pgObs", edit.observacao||"");
+    const an = $("#pgAntec"); if(an) an.checked = !!edit.antecipado;
+  }
 
   const atualizar = ()=>{
     const forma = $("#pgForma").value;
@@ -16167,7 +16430,8 @@ function formPagamento(pacId, cobId){
   $("#pgSalvar").addEventListener("click", async ()=>{
     const v = numBR($("#pgValor").value);
     if(!(v>0)){ toast("Informe o valor recebido."); $("#pgValor").focus(); return; }
-    if(v > falta + 0.005 && !confirm("O valor passa do que falta ("+fmtBRL(falta)+"). Registrar assim?")) return;
+    if(v > falta + 0.005 && !confirm("O valor passa do que falta ("+fmtBRL(falta)+"). "
+        + (edit?"Salvar assim?":"Registrar assim?"))) return;
     const forma = $("#pgForma").value, credito = forma==="credito";
     const temMaquina = maquininhas().filter(m=>m.ativa!==false).length > 0;
     const naMaquina = temMaquina && (credito || forma==="debito" || forma==="pix");
@@ -16184,6 +16448,7 @@ function formPagamento(pacId, cobId){
       taxa: $("#pgTaxa") && $("#pgTaxa").value.trim()!=="" ? numBR($("#pgTaxa").value) : null,
       conta: $("#pgConta") ? ($("#pgConta").value||null) : null,
       obs: $("#pgObs").value.trim()||null, dia:$("#pgData").value};
+    if(edit){ await salvarCorrecaoPagamento(pacId, edit, d); return; }
     let novoPagId = null;
     if(MODO==="nuvem"){
       const ok = await naNuvem(async ()=>{
@@ -16210,6 +16475,54 @@ function formPagamento(pacId, cobId){
     c.hidden=true; renderCaixa(pacId); renderFinanceiro();
     toast("Pagamento de "+fmtBRL(v)+" registrado. "+destinoDoPagamento(novoPagId));
   });
+}
+
+/* v90 — grava SÓ o que mudou. Mexer em valor, forma, parcelas, antecipação,
+   maquininha ou bandeira sem digitar a taxa do comprovante manda taxa e
+   taxa_pct nulas: é o sinal para o gatilho calcular_liquido() refazer a
+   taxa pela tabela — senão ficaria a taxa da forma antiga. */
+async function salvarCorrecaoPagamento(pacId, edit, d){
+  const igual = (a, b) => (a===undefined||a===null||a==="" ? null : a) === (b===undefined||b===null||b==="" ? null : b);
+  const campos = {};
+  if(Math.abs(d.valor - Number(edit.valor)) > 0.004) campos.valor = d.valor;
+  if(!igual(d.forma, edit.forma_enum)){ campos.forma = d.forma; campos.forma_enum = d.forma; }
+  if(Number(d.parcelas||1) !== Number(edit.parcelas||1)) campos.parcelas = d.parcelas;
+  if(!!d.antecipado !== !!edit.antecipado) campos.antecipado = !!d.antecipado;
+  if(!igual(d.bandeira, edit.bandeira)) campos.bandeira = d.bandeira;
+  if(!igual(d.maquininha, edit.maquininha_id)) campos.maquininha_id = d.maquininha;
+  if(!igual(d.conta, edit.conta_id)) campos.conta_id = d.conta;
+  if(!igual(d.nsu, edit.nsu)) campos.nsu = d.nsu;
+  if(!igual(d.obs, edit.observacao)) campos.observacao = d.obs;
+  if(!!d.nf !== !!edit.nota_fiscal) campos.nota_fiscal = !!d.nf;
+  if(!igual(d.nfNum, edit.nota_numero)) campos.nota_numero = d.nfNum;
+  if(d.nf && !igual(d.nfData, edit.nota_emitida_em ? String(edit.nota_emitida_em).slice(0,10) : null))
+    campos.nota_emitida_em = d.nfData;
+  if(d.dia && d.dia !== (edit.pago_em||"").slice(0,10)) campos.pago_em = d.dia + "T12:00:00-03:00";
+  const mexeTaxa = ["valor","forma_enum","parcelas","antecipado","bandeira","maquininha_id"].some(k=>k in campos);
+  if(d.taxa !== null && d.taxa !== undefined){ campos.taxa = d.taxa; campos.taxa_pct = null; }
+  else if(mexeTaxa){ campos.taxa = null; campos.taxa_pct = null; }
+  if(!Object.keys(campos).length){ toast("Nada mudou."); return; }
+
+  if(MODO==="nuvem"){
+    const ok = await naNuvem(async ()=>{
+      await DB.escreverTolerante("PATCH","pagamentos?id=eq."+edit.id, campos);
+      await DB.carregarCaixa();
+    }, "correção do pagamento");
+    if(!ok) return;
+  }else{
+    const pr = projetar(d.valor, d.forma, d.parcelas, d.antecipado, d.taxa, d.dia,
+                        {maquininha:d.maquininha, bandeira:d.bandeira});
+    Object.assign(edit, {valor:d.valor, forma_enum:d.forma, parcelas:d.parcelas, antecipado:d.antecipado,
+      bandeira:d.bandeira, maquininha_id:d.maquininha, conta_id:d.conta, nsu:d.nsu, observacao:d.obs,
+      nota_fiscal:d.nf, nota_numero:d.nfNum, nota_emitida_em:d.nfData,
+      taxa:pr.taxa, taxa_pct:pr.taxa_pct, liquido:pr.liquido, pago_em:d.dia+"T12:00:00"});
+    S.parcelas = (S.parcelas||[]).filter(x=>x.pagamento_id!==edit.id);
+    pr.parcelas.forEach(x=>S.parcelas.push({id:edit.id+"-"+x.numero, pagamento_id:edit.id, ...x,
+      recebido_em: x.recebido ? d.dia : null, conciliado: x.recebido}));
+    save();
+  }
+  $("#caixaCard").hidden = true; renderCaixa(pacId); renderFinanceiro();
+  toast("Pagamento corrigido: "+fmtBRL(d.valor)+".");
 }
 
 /* "1.234,56" é como o brasileiro digita. parseFloat engole isso como 1. */
@@ -17478,7 +17791,8 @@ window.MD = {
   conferirVersao, get versaoServidor(){ return versaoServidor; },
   enderecoPac, ORIGENS, ROTULO_ORIGEM_PAC, pode,
   htmlFilaExclusao, exclusoesPendentes, pedirExclusao, ligarFilaExclusao,
-  fmtRg, fmtCel, fmtFone, erroDoPaciente, mesesDoFluxo, mesesComLancamento, htmlRelExclusoes, atualizarAvisoExclusao, exclusoesParaMim,
+  fmtRg, fmtCel, fmtFone, erroDoPaciente, mesesDoFluxo, mesesComLancamento,
+  buscarCep, formCorrigirCobranca, salvarCorrecaoPagamento, excluirDireto, htmlRelExclusoes, atualizarAvisoExclusao, exclusoesParaMim,
   htmlDespTabela, htmlDespLancamentos,
   montarTip, ligarTipGraficos, mostrarTip, esconderTip,
   get grafDados(){ return grafDados; },
@@ -17663,6 +17977,61 @@ function fmtCnpjMask(v){
 function fmtCep(v){
   const d = soDigitos(v).slice(0,8);
   return d.length <= 5 ? d : d.slice(0,5)+"-"+d.slice(5);
+}
+/* v90 — CEP preenche o endereço. ViaCEP primeiro; se ele não responder
+   (fora do ar, sem rede), BrasilAPI. Só consulta quando a pessoa DIGITA
+   um CEP novo de 8 dígitos — abrir uma ficha com CEP já gravado não
+   apaga nada. Campo que o serviço devolve vazio (CEP de cidade inteira
+   não tem rua) não sobrescreve o que já estava escrito. Falha nunca
+   impede salvar: o endereço continua digitável à mão. */
+let cepSeq = 0;
+async function buscarCep(cep){
+  const d = soDigitos(cep);
+  if(d.length !== 8) return null;
+  const tentar = async (url, mapear) => {
+    const ctl = new AbortController(); const t = setTimeout(()=>ctl.abort(), 6000);
+    try{
+      const r = await fetch(url, {signal: ctl.signal});
+      if(r.status === 404) return {naoAchou:true};
+      if(!r.ok) return null;
+      return mapear(await r.json());
+    }catch(e){ return null; }
+    finally{ clearTimeout(t); }
+  };
+  const via = await tentar("https://viacep.com.br/ws/"+d+"/json/", j =>
+    (!j || j.erro === true || j.erro === "true") ? {naoAchou:true}
+      : {logradouro:j.logradouro||"", bairro:j.bairro||"", cidade:j.localidade||"", uf:j.uf||""});
+  if(via) return via;                       // achou, ou disse com certeza que não existe
+  // ViaCEP não respondeu (fora do ar, sem rede): tenta o BrasilAPI
+  return await tentar("https://brasilapi.com.br/api/cep/v1/"+d, j =>
+    ({logradouro:j.street||"", bairro:j.neighborhood||"", cidade:j.city||"", uf:j.state||""}));
+}
+function ligarCep(sel, alvos){
+  const el = $(sel); if(!el) return;
+  let ultimo = soDigitos(el.value);
+  const rodar = async ()=>{
+    const d = soDigitos(el.value);
+    if(d.length !== 8 || d === ultimo) return;
+    ultimo = d;
+    const meu = ++cepSeq;
+    el.setAttribute("aria-busy", "true");
+    const r = await buscarCep(d);
+    el.removeAttribute("aria-busy");
+    if(meu !== cepSeq || soDigitos(el.value) !== d) return;      // resposta velha
+    if(!r){ toast("Não consegui consultar o CEP agora — preencha o endereço à mão."); return; }
+    if(r.naoAchou){ toast("CEP "+fmtCep(d)+" não encontrado — confira os números ou preencha à mão."); return; }
+    const por = (q, v) => { const x = $(q); if(x && v) x.value = v; };
+    por(alvos.log, r.logradouro); por(alvos.bairro, r.bairro); por(alvos.cidade, r.cidade);
+    if(alvos.uf && r.uf){
+      const u = $(alvos.uf);
+      if(u && [...u.options].some(o => (o.value||o.text) === r.uf)) u.value = r.uf;
+    }
+    const n = $(alvos.num); if(n) n.focus();
+    toast(r.logradouro ? "Endereço preenchido — complete com o número e o complemento."
+                       : "Cidade preenchida — este CEP não tem rua; complete o endereço.");
+  };
+  el.addEventListener("input", rodar);
+  el.addEventListener("change", rodar);
 }
 /* v88 — RG no desenho de SP, xx.xxx.xxx-x. O dígito final pode ser X.
    RG de outro estado com outro tamanho (mais de 9) fica sem máscara, em vez
