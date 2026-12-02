@@ -1040,6 +1040,9 @@ canvas.dit-cv{flex:1;height:64px;width:100%;display:block;min-width:0}
 .dit-medidor i{position:absolute;left:0;top:0;bottom:0;width:0;border-radius:999px;
   background:var(--ok);transition:width .08s linear}
 .dit-medidor b{position:absolute;top:-2px;bottom:-2px;width:2px;background:var(--warn);left:0}
+.voz-onda{margin:0 14px 4px;padding:10px 12px;border-radius:var(--r);border:1px solid var(--line);
+  background:var(--surface-2);transition:border-color .15s,background .15s}
+.voz-onda.fala{border-color:var(--ok);background:var(--ok-soft)}
 .dit-conta{font-family:var(--f-mono);font-size:14px;font-weight:600;min-width:92px;text-align:right}
 .dit-estado{display:flex;align-items:center;gap:8px;margin-top:9px;font-size:12.5px;
   color:var(--ink-2);flex-wrap:wrap}
@@ -1426,6 +1429,19 @@ html[data-toque="sim"] .item:hover{border-color:var(--line)}
             <small id="voiceHelp">Paciente, procedimento, dente, complexidade e materiais — o Charles confere o que faltar.</small>
           </div>
         </div>
+        <!-- v94: a onda aparece enquanto o microfone está aberto — no ditado
+             e na gravação. Verde = voz; cinza = ruído da sala. -->
+        <div class="voz-onda" id="vozOnda" hidden>
+          <canvas class="dit-cv" id="vozOndaCv" aria-hidden="true"></canvas>
+          <div class="dit-filtro">
+            <button class="minibtn on" id="vozFiltro" aria-pressed="true"
+              title="Corta motor, compressor, ar-condicionado, vento, trânsito e o apito do motor de alta">
+              Redução de ruído: ligada</button>
+            <span class="dit-medidor" title="Nível da voz; o traço laranja é o ruído da sala medido ao ligar">
+              <i id="vozNivelBarra"></i><b id="vozPisoMarca"></b></span>
+          </div>
+          <div style="font-size:11.5px;color:var(--ink-3);margin-top:5px" id="vozModo"></div>
+        </div>
         <div class="body">
           <div class="dialogo" id="dialogo" hidden>
             <div class="quem">Charles</div>
@@ -1810,45 +1826,7 @@ html[data-toque="sim"] .item:hover{border-color:var(--line)}
       <button class="dit-fechar" id="ditFechar" aria-label="Fechar">×</button>
     </div>
 
-    <button class="dit-chave" id="ditChave" aria-pressed="false">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
-        <rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
-      <span class="txt"><b>Ditado</b>
-        <small id="ditSub">desligado — toque para começar</small></span>
-      <span class="dit-trilho"><span class="dit-bola"></span></span>
-    </button>
-
-    <div id="ditBloco" hidden>
-      <div class="dit-onda" id="ditCaixa">
-        <canvas class="dit-cv" id="ditOnda" aria-hidden="true"></canvas>
-        <span class="dit-conta" id="ditConta">—</span>
-      </div>
-      <div class="dit-estado">
-        <span class="dit-ponto" id="ditPonto"></span>
-        <span id="ditEstado">ligando o microfone…</span>
-        <button class="minibtn" id="ditAgora" style="margin-left:auto" hidden>Preencher agora</button>
-      </div>
-      <div class="dit-filtro">
-        <button class="minibtn on" id="ditFiltro" aria-pressed="true"
-          title="Corta motor, compressor, ar-condicionado, vento, trânsito e o apito do motor de alta">
-          Redução de ruído: ligada</button>
-        <span class="dit-medidor" title="Nível da voz; o traço laranja é o ruído da sala medido ao ligar">
-          <i id="ditNivelBarra"></i><b id="ditPisoMarca"></b></span>
-      </div>
-      <div style="font-size:11.5px;color:var(--ink-3);margin-top:5px" id="ditModo"></div>
-      <div class="dit-erro" id="ditErro" hidden></div>
-    </div>
-
-    <div class="stage" style="margin-top:11px">Fale e <b>pare</b>. Depois de 5 segundos
-      de silêncio os campos da ficha se preenchem sozinhos. Campo que você já
-      escreveu à mão não é sobrescrito, e nada é registrado sem você mandar.
-      <br><small style="color:var(--ink-3)">Barras verdes = voz; cinzas = ruído da
-      sala. Microfone a um palmo da boca rende mais que qualquer filtro.</small></div>
-
-    <details class="dit-mais" id="ditMais">
-      <summary>Mais opções de voz — gravar a consulta, escuta contínua, comandos</summary>
-      <div id="ditMaisCorpo" style="margin-top:10px"></div>
-    </details>
+    <div id="ditCorpo"></div>
   </div>
 </div>
 <div class="toast" id="toast"></div>
@@ -2060,7 +2038,7 @@ function enderecoPac(p){
 const UFS_PAC = ["AC","AL","AP","AM","BA","CE","DF","ES","GO","MA","MT","MS","MG",
   "PA","PB","PR","PE","PI","RJ","RN","RS","RO","RR","SC","SP","SE","TO"];
 
-const VERSAO = "v93 · 02/12/2026";
+const VERSAO = "v94 · 02/12/2026";
 
 const BACKEND = {
   url: "https://oqncwkwduiniiubklhwk.supabase.co",
@@ -3790,76 +3768,186 @@ function aplicarEscopo(){
 let ficha=fichaVazia();
 
 
-/* ================= DITADO EM POPUP =================
-   Vem do protótipo que o Dr. Leonardo aprovou (teste 1, popup sobre a tela),
-   com a chave liga/desliga que ele pediu no retorno seguinte.
+/* ================= VOZ: ONDA E REDUÇÃO DE RUÍDO (v94) =================
+   Um só sistema de voz: o do Charles. Este módulo só melhora a CAPTURA dos
+   dois caminhos que já existiam — "Toque e fale o atendimento" (ditado do
+   navegador → rascunho) e "Gravar o ditado/consulta" (agente) — e mostra a
+   onda enquanto o microfone está aberto.
 
-   Decisões do Luiz, 02/12:
-   · o popup SUBSTITUI a coluna de voz na tela de Atendimento;
-   · sem rascunho visível — fala, para, e após 5 s de silêncio os campos se
-     preenchem sozinhos.
+   Cadeia, do microfone para a voz:
+   1. o próprio navegador: cancelamento de eco, supressão de ruído e ganho
+      automático;
+   2. dois passa-altas em 160 Hz: ronco de motor, compressor,
+      ar-condicionado, carro passando e rajada de vento (o reconhecimento
+      trabalha acima de 300 Hz — nada se perde);
+   3. cortes estreitos em 60/120/180 Hz: zumbido da rede elétrica;
+   4. dois passa-baixas em 7,5 kHz: apito do motor de alta, chiado do sugador;
+   5. realce suave em 2,5 kHz: consoantes mais nítidas;
+   6. porta de ruído (só no ditado) e compressor.
 
-   Três coisas que este código NÃO faz, de propósito:
+   Onde o filtro chega:
+   · gravação (agente): o arquivo gravado JÁ sai filtrado — computador e celular;
+   · ditado do navegador: o Chrome abre o microfone por conta própria; só o
+     Chrome de computador 135+ aceita receber a trilha filtrada. No celular,
+     o texto usa o filtro de voz do aparelho e a onda mostra o som filtrado. */
 
-   1. NÃO escreve um interpretador novo. interpretar() já existe, já conhece
-      os procedimentos, os materiais, a lista de pacientes e os kits. O popup
-      só entrega texto para ele.
-   2. NÃO sobrescreve campo preenchido à mão. interpretar() devolve uma ficha
-      INTEIRA; aplicar isso direto apagaria o que o dentista corrigiu. Aqui a
-      ficha nova é mesclada por cima da atual, campo vazio a campo vazio.
-   3. NÃO disputa o microfone com o Charles. Ao abrir, a escuta antiga é
-      encerrada; o popup passa a ser o dono do microfone enquanto estiver aberto. */
-
-const DIT = {
-  ctx:null, analisador:null, visor:null, dados:null, stream:null, raf:null, rec:null,
-  ligado:false, calibrando:true, amostras:[], piso:0.012,
-  ultimaFala:0, jaAplicou:true, texto:"", hist:null, msgAte:0,
-  /* v93 — cadeia de filtros */
-  no:null, destino:null, trilha:null, porta:null, seco:null, molhado:null,
-  filtro:true, usarTrilha:false, portaAberta:true, portaAte:0,
-  recebeuTexto:false, falaMs:0, ultimoQuadro:0, ultimoPonto:0, pico:0,
-  reinicios:[], suave:0
+const VFX = {
+  ctx:null, stream:null, fonte:null, etapas:null, analisador:null, dados:null,
+  porta:null, molhado:null, seco:null, destino:null, trilha:null, raf:null,
+  dono:null, comPorta:true, filtro:true,
+  calibrando:true, amostras:[], piso:0.012, portaAte:0, portaAberta:true,
+  hist:null, pico:0, picoAcima:false, ultimoPonto:0, ultimoQuadro:0, suave:0,
+  falaMs:0, recUsaTrilha:false, recebeuTexto:false
 };
-const DIT_PAUSA = 5000;      /* 5 s de silêncio, como ele pediu */
-const DIT_PONTO_MS = 45;     /* uma barra a cada 45 ms: a onda mostra ~3 s */
+const VFX_PONTO_MS = 45;     /* uma barra a cada 45 ms: a onda mostra ~3 s */
 
-function ditHistZero(n){ return new Array(n||70).fill(0).map(()=>({val:0, acima:false})); }
+const vfxEscala = v => Math.max(0, Math.min(1, (20*Math.log10(Math.max(v,1e-5)) + 60) / 48));
+const vfxHistZero = n => new Array(n||70).fill(0).map(()=>({val:0, acima:false}));
 
-function ditDizer(t, segurar){
-  const el = $("#ditEstado"); if(!el) return;
-  el.textContent = t;
-  if(segurar) DIT.msgAte = performance.now() + segurar;
+/* Chrome/Edge de computador 135+ aceitam rec.start(trilha). Celular não. */
+function vfxAceitaTrilha(){
+  const ua = navigator.userAgent || "";
+  if(/Android|iPhone|iPad|Mobile/i.test(ua)) return false;
+  const m = ua.match(/(?:Chrome|Edg)\/(\d+)/);
+  return !!(m && +m[1] >= 135);
 }
-const ditPodeFalar = () => performance.now() > DIT.msgAte;
 
-/* Nível medido DEPOIS dos filtros (antes da porta): o ronco do compressor,
-   do motor e do vento já saiu, então o que sobra é a faixa da voz. */
-function ditNivel(){
-  if(!DIT.analisador) return 0;
-  DIT.analisador.getByteTimeDomainData(DIT.dados);
+async function vfxAbrir(dono, opc){
+  vfxFechar();
+  VFX.stream = await navigator.mediaDevices.getUserMedia({audio:{
+    echoCancellation:true, noiseSuppression:true, autoGainControl:true,
+    channelCount:1, voiceIsolation:true}});
+  VFX.dono = dono;
+  VFX.comPorta = !(opc && opc.semPorta);
+  try{
+    VFX.ctx = new (window.AudioContext||window.webkitAudioContext)();
+    if(VFX.ctx.state === "suspended") await VFX.ctx.resume();
+    vfxMontar();
+  }catch(e){
+    /* sem cadeia: o microfone continua valendo, só sem onda e sem filtro extra */
+    try{ if(VFX.ctx) VFX.ctx.close(); }catch(_){}
+    VFX.ctx = null; VFX.trilha = null; VFX.analisador = null;
+  }
+  VFX.calibrando = true; VFX.amostras = []; VFX.hist = null; VFX.pico = 0;
+  VFX.ultimoPonto = 0; VFX.ultimoQuadro = 0; VFX.suave = 0; VFX.falaMs = 0;
+  VFX.recebeuTexto = false;
+  const box = $("#vozOnda");
+  if(box){ box.hidden = !VFX.analisador; box.classList.remove("fala"); }
+  vfxModo();
+  if(VFX.analisador && !VFX.raf) vfxLaco();
+  return VFX.stream;
+}
+
+function vfxMontar(){
+  const c = VFX.ctx, s = c.createMediaStreamSource(VFX.stream);
+  const bq = (tipo, f, q, g)=>{ const b=c.createBiquadFilter(); b.type=tipo;
+    b.frequency.value=f; if(q!=null) b.Q.value=q; if(g!=null) b.gain.value=g; return b; };
+  const etapas = [
+    bq("highpass",160,0.707), bq("highpass",160,0.707),
+    bq("notch",60,30), bq("notch",120,30), bq("notch",180,30),
+    bq("lowpass",7500,0.707), bq("lowpass",7500,0.707), bq("peaking",2500,1,3)
+  ];
+  let ant = s;
+  etapas.forEach(e=>{ ant.connect(e); ant = e; });
+  VFX.analisador = c.createAnalyser();
+  VFX.analisador.fftSize = 1024; VFX.analisador.smoothingTimeConstant = .45;
+  VFX.dados = new Uint8Array(VFX.analisador.fftSize);
+
+  VFX.porta = c.createGain(); VFX.porta.gain.value = 1; VFX.portaAberta = true;
+  ant.connect(VFX.porta);
+  const comp = c.createDynamicsCompressor();
+  comp.threshold.value = -30; comp.knee.value = 12; comp.ratio.value = 4;
+  comp.attack.value = 0.004; comp.release.value = 0.2;
+  const ganho = c.createGain(); ganho.gain.value = 1.8;
+  VFX.porta.connect(comp); comp.connect(ganho);
+  VFX.molhado = c.createGain(); VFX.seco = c.createGain();
+  ganho.connect(VFX.molhado); s.connect(VFX.seco);
+  VFX.destino = c.createMediaStreamDestination();
+  VFX.molhado.connect(VFX.destino); VFX.seco.connect(VFX.destino);
+  VFX.trilha = VFX.destino.stream.getAudioTracks()[0] || null;
+  VFX.etapas = etapas; VFX.fonte = s;
+  vfxAplicarFiltro();
+}
+
+function vfxFechar(dono){
+  if(dono && VFX.dono && dono !== VFX.dono) return;
+  if(VFX.raf){ cancelAnimationFrame(VFX.raf); VFX.raf = null; }
+  if(VFX.stream){ VFX.stream.getTracks().forEach(t=>t.stop()); VFX.stream = null; }
+  if(VFX.trilha){ try{ VFX.trilha.stop(); }catch(e){} VFX.trilha = null; }
+  if(VFX.ctx){ try{ VFX.ctx.close(); }catch(e){} VFX.ctx = null; }
+  VFX.analisador = VFX.porta = VFX.destino = VFX.molhado = VFX.seco = null;
+  VFX.fonte = VFX.etapas = null; VFX.dono = null; VFX.recUsaTrilha = false;
+  const box = $("#vozOnda"); if(box){ box.hidden = true; box.classList.remove("fala"); }
+  const md = $("#vozModo"); if(md) md.textContent = "";
+}
+
+function vfxAplicarFiltro(){
+  const b = $("#vozFiltro");
+  if(b){
+    b.classList.toggle("on", VFX.filtro);
+    b.setAttribute("aria-pressed", String(VFX.filtro));
+    b.textContent = "Redução de ruído: " + (VFX.filtro ? "ligada" : "desligada");
+  }
+  if(!VFX.ctx || !VFX.molhado) return;
+  const t = VFX.ctx.currentTime;
+  VFX.molhado.gain.setTargetAtTime(VFX.filtro ? 1 : 0, t, 0.02);
+  VFX.seco.gain.setTargetAtTime(VFX.filtro ? 0 : 1, t, 0.02);
+  try{ VFX.fonte.disconnect(VFX.analisador); }catch(e){}
+  try{ VFX.etapas[VFX.etapas.length-1].disconnect(VFX.analisador); }catch(e){}
+  (VFX.filtro ? VFX.etapas[VFX.etapas.length-1] : VFX.fonte).connect(VFX.analisador);
+  VFX.calibrando = true; VFX.amostras = [];
+}
+
+function vfxModo(){
+  const el = $("#vozModo"); if(!el) return;
+  if(!VFX.dono || !VFX.analisador){ el.textContent = ""; return; }
+  if(VFX.dono === "gravacao"){
+    el.textContent = VFX.filtro ? "A gravação já sai filtrada para o agente."
+                                : "Gravando o som direto do microfone.";
+    return;
+  }
+  el.textContent = VFX.recUsaTrilha && VFX.filtro
+    ? "O texto é transcrito do áudio já filtrado."
+    : vfxAceitaTrilha()
+      ? "O texto é transcrito direto do microfone (com o filtro de voz do navegador)."
+      : "Neste aparelho o texto usa o filtro de voz do próprio celular; a onda mostra o som já filtrado.";
+}
+
+function vfxNivel(){
+  if(!VFX.analisador) return 0;
+  VFX.analisador.getByteTimeDomainData(VFX.dados);
   let soma=0;
-  for(let i=0;i<DIT.dados.length;i++){ const v=(DIT.dados[i]-128)/128; soma += v*v; }
-  return Math.sqrt(soma/DIT.dados.length);
+  for(let i=0;i<VFX.dados.length;i++){ const v=(VFX.dados[i]-128)/128; soma += v*v; }
+  return Math.sqrt(soma/VFX.dados.length);
 }
 
-/* O piso de ruído é MEDIDO no primeiro segundo. Consultório tem compressor,
-   sugador e ar-condicionado: limiar fixo ou nunca detecta silêncio, ou corta
-   o dentista no meio da frase. */
-function ditCalibrar(v){
-  DIT.amostras.push(v);
-  if(DIT.amostras.length >= 40){
-    const a = DIT.amostras.slice().sort((x,y)=>x-y);
-    DIT.piso = Math.max(0.006, a[Math.floor(a.length/2)]*2.2 + 0.004);
-    DIT.calibrando = false;
-    ditDizer("ouvindo — pode falar");
+/* O piso de ruído é MEDIDO no primeiro segundo: consultório tem compressor,
+   sugador e ar-condicionado; limiar fixo erra para um lado ou para o outro. */
+function vfxCalibrar(v){
+  VFX.amostras.push(v);
+  if(VFX.amostras.length >= 40){
+    const a = VFX.amostras.slice().sort((x,y)=>x-y);
+    VFX.piso = Math.max(0.006, a[Math.floor(a.length/2)]*2.2 + 0.004);
+    VFX.calibrando = false;
   }
 }
 
-/* -60 dB → 0, -12 dB → 1: em escala de decibéis a voz baixa também aparece */
-const ditEscala = v => Math.max(0, Math.min(1, (20*Math.log10(Math.max(v,1e-5)) + 60) / 48));
+/* Porta: entre frases o fundo cai 18 dB, para o reconhecimento não tentar
+   "entender" o compressor. Abre na hora, fecha devagar, segura 350 ms.
+   Na gravação não entra: lá o agente precisa ouvir também o paciente. */
+function vfxPorta(acima, agora){
+  if(!VFX.porta || !VFX.ctx) return;
+  if(acima) VFX.portaAte = agora + 350;
+  const abrir = !VFX.comPorta || VFX.calibrando || !VFX.filtro || agora < VFX.portaAte;
+  if(abrir === VFX.portaAberta) return;
+  VFX.portaAberta = abrir;
+  const t = VFX.ctx.currentTime;
+  VFX.porta.gain.cancelScheduledValues(t);
+  VFX.porta.gain.setTargetAtTime(abrir ? 1 : 0.125, t, abrir ? 0.008 : 0.12);
+}
 
-function ditDesenhar(){
-  const cv = $("#ditOnda"); if(!cv) return;
+function vfxDesenhar(){
+  const cv = $("#vozOndaCv"); if(!cv) return;
   const c2 = cv.getContext("2d");
   const r = cv.getBoundingClientRect();
   if(!r.width) return;
@@ -3869,26 +3957,23 @@ function ditDesenhar(){
   }
   c2.setTransform(dpr,0,0,dpr,0,0);
   c2.clearRect(0,0,r.width,r.height);
-  /* quantas barras cabem: uma a cada ~5 px */
   const nBarras = Math.max(30, Math.min(110, Math.floor(r.width/5)));
-  let h = DIT.hist || (DIT.hist = ditHistZero(nBarras));
+  let h = VFX.hist || (VFX.hist = vfxHistZero(nBarras));
   if(h.length !== nBarras){
-    h = DIT.hist = (h.length > nBarras ? h.slice(h.length-nBarras)
-      : ditHistZero(nBarras-h.length).concat(h));
+    h = VFX.hist = (h.length > nBarras ? h.slice(h.length-nBarras)
+      : vfxHistZero(nBarras-h.length).concat(h));
   }
   const raiz = getComputedStyle(document.documentElement);
   const corFala  = (raiz.getPropertyValue("--ok")||"#1C7048").trim();
   const corRuido = (raiz.getPropertyValue("--ink-3")||"#7C848D").trim();
   const meio = r.height/2, passo = r.width/nBarras;
   const larg = Math.max(2, Math.min(3.2, passo-1.6));
-  /* linha do meio: a onda "respira" a partir dela */
   c2.globalAlpha = .25; c2.fillStyle = corRuido;
   c2.fillRect(0, meio-.5, r.width, 1);
   for(let i=0;i<nBarras;i++){
     const v = h[i];
-    /* as barras mais antigas somem à esquerda */
     const idade = 0.35 + 0.65*(i/(nBarras-1));
-    const alt = Math.max(2, ditEscala(v.val) * (r.height*0.94));
+    const alt = Math.max(2, vfxEscala(v.val) * (r.height*0.94));
     const x = i*passo + (passo-larg)/2, y = meio - alt/2;
     c2.fillStyle = v.acima ? corFala : corRuido;
     c2.globalAlpha = (v.acima ? 1 : .5) * idade;
@@ -3899,410 +3984,119 @@ function ditDesenhar(){
   c2.globalAlpha = 1;
 }
 
-function ditMedidor(v){
-  const b = $("#ditNivelBarra"), m = $("#ditPisoMarca");
-  DIT.suave = DIT.suave*0.6 + v*0.4;
+function vfxMedidor(v){
+  const b = $("#vozNivelBarra"), m = $("#vozPisoMarca");
+  VFX.suave = VFX.suave*0.6 + v*0.4;
   if(b){
-    b.style.width = (ditEscala(DIT.suave)*100).toFixed(1)+"%";
-    b.style.background = (!DIT.calibrando && DIT.suave > DIT.piso) ? "var(--ok)" : "var(--ink-3)";
+    b.style.width = (vfxEscala(VFX.suave)*100).toFixed(1)+"%";
+    b.style.background = (!VFX.calibrando && VFX.suave > VFX.piso) ? "var(--ok)" : "var(--ink-3)";
   }
-  if(m) m.style.left = DIT.calibrando ? "0" : (ditEscala(DIT.piso)*100).toFixed(1)+"%";
+  if(m) m.style.left = VFX.calibrando ? "0" : (vfxEscala(VFX.piso)*100).toFixed(1)+"%";
 }
 
-/* Porta de ruído: entre uma frase e outra o fundo cai 18 dB, para o
-   reconhecimento não tentar "entender" o compressor. Abre na hora, fecha
-   devagar e segura 350 ms — senão come o fim das palavras. */
-function ditPorta(acima, agora){
-  if(!DIT.porta || !DIT.ctx) return;
-  if(acima) DIT.portaAte = agora + 350;
-  const abrir = DIT.calibrando || !DIT.filtro || agora < DIT.portaAte;
-  if(abrir === DIT.portaAberta) return;
-  DIT.portaAberta = abrir;
-  const t = DIT.ctx.currentTime;
-  DIT.porta.gain.cancelScheduledValues(t);
-  DIT.porta.gain.setTargetAtTime(abrir ? 1 : 0.125, t, abrir ? 0.008 : 0.12);
-}
-
-function ditLaco(){
-  DIT.raf = requestAnimationFrame(ditLaco);
-  if(!DIT.ligado) return;
+function vfxLaco(){
+  VFX.raf = requestAnimationFrame(vfxLaco);
+  if(!VFX.analisador) return;
   const agora = performance.now();
-  const dt = DIT.ultimoQuadro ? Math.min(100, agora - DIT.ultimoQuadro) : 16;
-  DIT.ultimoQuadro = agora;
-  const v = ditNivel();
-  if(DIT.calibrando) ditCalibrar(v);
-  const acima = !DIT.calibrando && v > DIT.piso;
-  ditPorta(acima, agora);
-  ditMedidor(v);
-  if(acima) DIT.falaMs += dt;
-
-  /* a onda anda a passo fixo; cada barra guarda o pico do intervalo */
-  DIT.pico = Math.max(DIT.pico, v);
-  DIT.picoAcima = DIT.picoAcima || acima;
-  if(agora - DIT.ultimoPonto >= DIT_PONTO_MS){
-    DIT.ultimoPonto = agora;
-    (DIT.hist = DIT.hist || ditHistZero()).push({val:DIT.pico, acima:DIT.picoAcima});
-    DIT.hist.shift();
-    DIT.pico = 0; DIT.picoAcima = false;
+  const dt = VFX.ultimoQuadro ? Math.min(100, agora - VFX.ultimoQuadro) : 16;
+  VFX.ultimoQuadro = agora;
+  const v = vfxNivel();
+  if(VFX.calibrando) vfxCalibrar(v);
+  const acima = !VFX.calibrando && v > VFX.piso;
+  vfxPorta(acima, agora);
+  vfxMedidor(v);
+  if(acima) VFX.falaMs += dt;
+  VFX.pico = Math.max(VFX.pico, v);
+  VFX.picoAcima = VFX.picoAcima || acima;
+  if(agora - VFX.ultimoPonto >= VFX_PONTO_MS){
+    VFX.ultimoPonto = agora;
+    (VFX.hist = VFX.hist || vfxHistZero()).push({val:VFX.pico, acima:VFX.picoAcima});
+    VFX.hist.shift();
+    const box = $("#vozOnda"); if(box) box.classList.toggle("fala", VFX.picoAcima);
+    VFX.pico = 0; VFX.picoAcima = false;
   }
-  ditDesenhar();
-  if(DIT.calibrando) return;
+  vfxDesenhar();
 
-  /* Rede de segurança do áudio filtrado: se a pessoa já falou 7 s e o
-     reconhecimento não devolveu nada, volta a ouvir o microfone direto.
-     Melhor texto sem filtro do que filtro sem texto. */
-  if(DIT.usarTrilha && !DIT.recebeuTexto && DIT.falaMs > 7000 && DIT.rec){
-    DIT.usarTrilha = false;
-    ditModo();
-    try{ DIT.rec.stop(); }catch(e){}   /* onend religa, agora sem a trilha */
-  }
-
-  if(acima){ DIT.ultimaFala = agora; DIT.jaAplicou = false; }
-  const quieto = agora - DIT.ultimaFala;
-  const caixa = $("#ditCaixa"), conta = $("#ditConta");
-  if(!caixa || !conta) return;
-
-  if(!DIT.jaAplicou && quieto > 600){
-    const falta = Math.max(0, DIT_PAUSA - quieto);
-    caixa.classList.remove("ouvindo"); caixa.classList.add("silencio");
-    conta.textContent = "preenche em " + (falta/1000).toFixed(1) + "s";
-    if(ditPodeFalar()) ditDizer("silêncio — segure mais um pouco");
-    if(quieto >= DIT_PAUSA) ditAplicar();
-  }else if(acima){
-    caixa.classList.add("ouvindo"); caixa.classList.remove("silencio");
-    conta.textContent = "ouvindo";
-    if(ditPodeFalar()) ditDizer("ouvindo — pode falar");
-  }else if(DIT.jaAplicou){
-    caixa.classList.remove("ouvindo","silencio");
-    conta.textContent = "em espera";
-    if(ditPodeFalar()) ditDizer("pronto — fale de novo para completar");
+  /* Rede de segurança do ditado: 7 s de fala com a trilha filtrada e nenhum
+     texto → o reconhecimento volta ao microfone direto. Melhor texto sem
+     filtro do que filtro sem texto. */
+  if(VFX.dono === "ditado" && VFX.recUsaTrilha && !VFX.recebeuTexto && VFX.falaMs > 7000){
+    VFX.recUsaTrilha = false; vfxModo();
+    try{ if(rec) rec.stop(); }catch(e){}       /* onend religa, agora sem a trilha */
   }
 }
 
-/* ---------- mesclar, nunca sobrescrever ---------- */
-function ditMesclar(novo){
-  const atual = ficha;
-  const antes = {
-    paciente: (atual.paciente||"").trim(),
-    proc:     (atual.proc||"").trim(),
-    regiao:   (atual.regiao||"").trim(),
-    cplx:     atual.cplx || "",
-    mats:     Array.isArray(atual.mats) ? atual.mats.slice() : []
-  };
-  let n = 0;
-  if(!antes.paciente && novo.paciente){ atual.paciente = novo.paciente; n++; }
-  if(!antes.proc && novo.proc){
-    atual.proc = novo.proc; n++;
-    /* duração e escopo só acompanham quando foi esta fala que trouxe o
-       procedimento — senão a sugestão do kit atropela o que foi digitado */
-    if(novo.dur) atual.dur = novo.dur;
-    if(novo.esc) atual.esc = novo.esc;
-  }
-  if(!antes.regiao && novo.regiao){ atual.regiao = novo.regiao; n++; }
-  if(!antes.cplx && novo.cplx){ atual.cplx = novo.cplx; n++; }
-  if(Array.isArray(novo.mats) && novo.mats.length){
-    const tem = new Set(antes.mats.map(m=>m.id));
-    const acrescentar = novo.mats.filter(m=>!tem.has(m.id));
-    if(acrescentar.length){
-      atual.mats = antes.mats.concat(acrescentar);
-      if(!antes.mats.length && novo.kit) atual.kit = true;
-      n += acrescentar.length;
-    }
-  }
-  return n;
-}
-
-function ditAplicar(){
-  DIT.jaAplicou = true;
-  const t = (DIT.texto||"").trim();
-  DIT.texto = "";
-  const caixa = $("#ditCaixa"); if(caixa) caixa.classList.remove("silencio");
-  const conta = $("#ditConta"); if(conta) conta.textContent = "em espera";
-
-  if(!t){
-    ditDizer(DIT.rec ? "não entendi nada ainda — fale de novo"
-      : "este navegador não transcreve; a onda funciona, o texto não", 4000);
-    return;
-  }
-  let n = 0;
-  try{ n = ditMesclar(interpretar(t)); }
-  catch(e){ ditDizer("não consegui interpretar essa fala", 4000); return; }
-
-  renderFicha();
-  if(typeof conferirLotes === "function") try{ conferirLotes(); }catch(e){}
-  if(typeof conferir === "function") try{ conferir(); }catch(e){}
-
-  if(n){
-    ditDizer(n + (n===1?" campo preenchido":" campos preenchidos")
-      + " — fale de novo para completar", 6000);
-    /* o destaque é na FICHA, atrás do popup: é lá que o dentista confere */
-    ["#f-paciente","#f-proc","#f-regiao","#f-cplx"].forEach(sel=>{
-      const el = $(sel); if(!el) return;
-      el.classList.remove("dit-preenchido"); void el.offsetWidth;
-      el.classList.add("dit-preenchido");
-    });
-  }else{
-    ditDizer("entendi a fala, mas os campos já estavam preenchidos", 5000);
-  }
-}
-
-/* ---------- cadeia de áudio ----------
-   Do microfone para a voz, em ordem:
-   1. o próprio navegador: cancelamento de eco, supressão de ruído e ganho
-      automático (o filtro de ruído do Chrome/Android, treinado em voz);
-   2. dois passa-altas em 160 Hz: ronco de motor, compressor, ar-condicionado,
-      carro passando e rajada de vento ficam quase todos abaixo disso (o
-      reconhecimento de voz trabalha acima de 300 Hz — nada se perde);
-   3. cortes estreitos em 60/120/180 Hz: zumbido da rede elétrica (60 Hz no
-      Brasil) e de motores ligados nela;
-   4. dois passa-baixas em 7,5 kHz: o apito do motor de alta e o chiado do sugador
-      ficam acima; a voz que o reconhecimento usa fica abaixo;
-   5. realce suave em 2,5 kHz: consoantes mais nítidas;
-   6. porta de ruído (ditPorta) e compressor: o fundo cai entre as frases e a
-      voz chega num volume constante, perto ou longe do microfone. */
-function ditMontarCadeia(){
-  const c = DIT.ctx, s = c.createMediaStreamSource(DIT.stream);
-  const bq = (tipo, f, q, g)=>{ const b=c.createBiquadFilter(); b.type=tipo;
-    b.frequency.value=f; if(q!=null) b.Q.value=q; if(g!=null) b.gain.value=g; return b; };
-  const etapas = [
-    bq("highpass",160,0.707), bq("highpass",160,0.707),
-    bq("notch",60,30), bq("notch",120,30), bq("notch",180,30),
-    bq("lowpass",7500,0.707), bq("lowpass",7500,0.707), bq("peaking",2500,1,3)
-  ];
-  let ant = s;
-  etapas.forEach(e=>{ ant.connect(e); ant = e; });
-
-  /* analisador ANTES da porta: decide o que é voz sem ser enganado por ela */
-  DIT.analisador = c.createAnalyser();
-  DIT.analisador.fftSize = 1024; DIT.analisador.smoothingTimeConstant = .45;
-  DIT.dados = new Uint8Array(DIT.analisador.fftSize);
-  ant.connect(DIT.analisador);
-
-  DIT.porta = c.createGain(); DIT.porta.gain.value = 1; DIT.portaAberta = true;
-  ant.connect(DIT.porta);
-  const comp = c.createDynamicsCompressor();
-  comp.threshold.value = -30; comp.knee.value = 12; comp.ratio.value = 4;
-  comp.attack.value = 0.004; comp.release.value = 0.2;
-  const ganho = c.createGain(); ganho.gain.value = 1.8;
-  DIT.porta.connect(comp); comp.connect(ganho);
-
-  /* chave do filtro: mistura molhado (filtrado) e seco (só o do navegador) */
-  DIT.molhado = c.createGain(); DIT.seco = c.createGain();
-  ganho.connect(DIT.molhado); s.connect(DIT.seco);
-  DIT.destino = c.createMediaStreamDestination();
-  DIT.molhado.connect(DIT.destino); DIT.seco.connect(DIT.destino);
-  DIT.trilha = DIT.destino.stream.getAudioTracks()[0] || null;
-  DIT.etapas = etapas; DIT.fonte = s;
-  ditAplicarFiltro();
-}
-
-function ditAplicarFiltro(){
-  const b = $("#ditFiltro");
-  if(b){
-    b.classList.toggle("on", DIT.filtro);
-    b.setAttribute("aria-pressed", String(DIT.filtro));
-    b.textContent = "Redução de ruído: " + (DIT.filtro ? "ligada" : "desligada");
-  }
-  if(!DIT.ctx || !DIT.molhado) return;
-  const t = DIT.ctx.currentTime;
-  DIT.molhado.gain.setTargetAtTime(DIT.filtro ? 1 : 0, t, 0.02);
-  DIT.seco.gain.setTargetAtTime(DIT.filtro ? 0 : 1, t, 0.02);
-  /* desligado = o analisador também ouve o som cru, para comparar */
-  try{
-    DIT.fonte.disconnect(DIT.analisador);
-  }catch(e){}
-  try{
-    DIT.etapas[DIT.etapas.length-1].disconnect(DIT.analisador);
-  }catch(e){}
-  (DIT.filtro ? DIT.etapas[DIT.etapas.length-1] : DIT.fonte).connect(DIT.analisador);
-  /* o piso muda com o filtro: mede de novo */
-  DIT.calibrando = true; DIT.amostras = [];
-  if(DIT.ligado) ditDizer("medindo o ruído da sala…");
-}
-
-/* O Chrome de computador (135+) aceita a trilha de áudio já filtrada no
-   reconhecimento. O do celular ainda não: lá o reconhecimento abre o
-   microfone por conta própria, com o filtro de voz do aparelho. */
-function ditAceitaTrilha(){
-  const ua = navigator.userAgent || "";
-  if(/Android|iPhone|iPad|Mobile/i.test(ua)) return false;
-  const m = ua.match(/(?:Chrome|Edg)\/(\d+)/);
-  return !!(m && +m[1] >= 135);
-}
-
-function ditModo(){
-  const el = $("#ditModo"); if(!el) return;
-  if(!DIT.rec){ el.textContent = ""; return; }
-  el.textContent = DIT.usarTrilha && DIT.filtro
-    ? "O texto é transcrito do áudio já filtrado."
-    : ditAceitaTrilha()
-      ? "O texto é transcrito direto do microfone (com o filtro de voz do navegador)."
-      : "Neste aparelho o texto usa o filtro de voz do próprio celular; a onda mostra o som já filtrado.";
-}
-
-/* ---------- reconhecimento ---------- */
-function ditStartRec(r){
-  if(DIT.usarTrilha && DIT.trilha && DIT.trilha.readyState === "live"){
-    try{ r.start(DIT.trilha); return; }
-    catch(e){ if(e && e.name === "InvalidStateError") throw e; DIT.usarTrilha = false; ditModo(); }
+/* Liga o reconhecimento do navegador com a trilha filtrada quando dá. */
+function recStart(r){
+  if(VFX.recUsaTrilha && VFX.trilha && VFX.trilha.readyState === "live"){
+    try{ r.start(VFX.trilha); return; }
+    catch(e){ if(e && e.name === "InvalidStateError") throw e; VFX.recUsaTrilha = false; vfxModo(); }
   }
   r.start();
 }
 
-function ditIniciarRec(){
-  const RC = window.SpeechRecognition || window.webkitSpeechRecognition;
-  if(!RC) return false;
-  const r = new RC();
-  r.lang = "pt-BR"; r.continuous = true; r.interimResults = false;
-  r.maxAlternatives = 1;
-  r.onresult = e=>{
-    for(let i=e.resultIndex;i<e.results.length;i++)
-      if(e.results[i].isFinal){
-        const t = (e.results[i][0].transcript||"").trim();
-        if(t){ DIT.texto += " " + t; DIT.recebeuTexto = true; }
-      }
-  };
-  r.onerror = ev=>{
-    const er = ev && ev.error;
-    if(er === "not-allowed" || er === "service-not-allowed"){
-      $("#ditErro").hidden = false;
-      $("#ditErro").innerHTML = "<b>O navegador bloqueou a transcrição.</b> A onda "
-        + "funciona; para o texto, libere o microfone para iadent.com.br.";
-    }
-    /* "audio-capture" com a trilha filtrada: volta ao microfone direto */
-    if(er === "audio-capture" && DIT.usarTrilha){ DIT.usarTrilha = false; ditModo(); }
-  };
-  /* O Chrome encerra a escuta sozinho de tempos em tempos; religa. Se
-     estiver caindo em sequência (rede ruim), espera um pouco entre as
-     tentativas em vez de martelar. */
-  r.onend = ()=>{
-    if(!DIT.ligado) return;
-    const agora = performance.now();
-    DIT.reinicios = DIT.reinicios.filter(t=>agora-t < 5000); DIT.reinicios.push(agora);
-    const espera = DIT.reinicios.length > 3 ? 1200 : 0;
-    setTimeout(()=>{ if(DIT.ligado && DIT.rec === r){ try{ ditStartRec(r); }catch(e){} } }, espera);
-  };
-  DIT.usarTrilha = ditAceitaTrilha() && !!DIT.trilha;
-  DIT.recebeuTexto = false; DIT.falaMs = 0; DIT.reinicios = [];
-  try{ ditStartRec(r); DIT.rec = r; ditModo(); return true; }catch(e){ return false; }
-}
-
-async function ditLigar(){
-  $("#ditBloco").hidden = false;
-  $("#ditErro").hidden = true;
-  ditDizer("ligando o microfone…");
-  /* o Charles solta o microfone: dois donos do mesmo microfone é um que
-     não funciona */
-  try{ if(typeof pararEscuta === "function") pararEscuta(); }catch(e){}
+/* Abre o microfone do ditado (com onda e filtro) se ainda não estiver aberto. */
+async function vfxDitado(){
+  if(VFX.dono === "ditado" && VFX.stream) return true;
   try{
-    /* v93: o filtro de ruído do próprio navegador volta a ficar LIGADO — a
-       v92 o desligava para medir o silêncio, mas a cadeia abaixo mede depois
-       dos filtros. voiceIsolation é ignorado onde não existe. */
-    DIT.stream = await navigator.mediaDevices.getUserMedia({audio:{
-      echoCancellation:true, noiseSuppression:true, autoGainControl:true,
-      channelCount:1, voiceIsolation:true}});
-  }catch(e){
-    $("#ditErro").hidden = false;
-    $("#ditErro").innerHTML = "<b>Sem acesso ao microfone.</b> O navegador recusou "
-      + "ou a permissão foi negada. No celular o ditado só funciona em endereço "
-      + "<b>https</b> — iadent.com.br atende.";
-    ditDesligar(true); return;
-  }
-  DIT.ctx = new (window.AudioContext||window.webkitAudioContext)();
-  if(DIT.ctx.state === "suspended") await DIT.ctx.resume();
-  ditMontarCadeia();
-
-  DIT.ligado = true; DIT.calibrando = true; DIT.amostras = [];
-  DIT.ultimaFala = performance.now(); DIT.jaAplicou = true; DIT.texto = "";
-  DIT.hist = null; DIT.pico = 0; DIT.ultimoPonto = 0; DIT.ultimoQuadro = 0; DIT.suave = 0;
-
-  $("#ditPonto").classList.add("on");
-  $("#ditChave").classList.add("on");
-  $("#ditChave").setAttribute("aria-pressed","true");
-  $("#ditSub").textContent = "ligado — fale e pare; preenche após 5s de silêncio";
-  ditDizer("medindo o ruído da sala…");
-
-  const temRec = ditIniciarRec();
-  $("#ditAgora").hidden = !temRec;
-  if(!temRec){
-    $("#ditErro").hidden = false;
-    $("#ditErro").innerHTML = "<b>Este navegador não transcreve.</b> A onda e a "
-      + "pausa de 5s funcionam; o texto não. Para o ditado completo, use o "
-      + "<b>Chrome</b>.";
-  }
-  if(!DIT.raf) ditLaco();
+    await vfxAbrir("ditado");
+    VFX.recUsaTrilha = vfxAceitaTrilha() && !!VFX.trilha && VFX.filtro;
+    vfxModo();
+    return true;
+  }catch(e){ return false; }
 }
 
-function ditDesligar(falhou){
-  DIT.ligado = false;
-  if(DIT.rec){ try{ DIT.rec.onend = null; DIT.rec.stop(); }catch(e){} DIT.rec = null; }
-  if(DIT.stream){ DIT.stream.getTracks().forEach(t=>t.stop()); DIT.stream = null; }
-  if(DIT.trilha){ try{ DIT.trilha.stop(); }catch(e){} DIT.trilha = null; }
-  if(DIT.ctx){ try{ DIT.ctx.close(); }catch(e){} DIT.ctx = null; }
-  DIT.analisador = null; DIT.porta = null; DIT.destino = null;
-  DIT.molhado = null; DIT.seco = null; DIT.fonte = null; DIT.etapas = null;
-  if(DIT.raf){ cancelAnimationFrame(DIT.raf); DIT.raf = null; }
-  const po=$("#ditPonto"), ch=$("#ditChave"), cx=$("#ditCaixa");
-  if(po) po.classList.remove("on");
-  if(cx) cx.classList.remove("ouvindo","silencio");
-  if(ch){ ch.classList.remove("on"); ch.setAttribute("aria-pressed","false"); }
-  const sub=$("#ditSub"); if(sub) sub.textContent = "desligado — toque para começar";
-  const co=$("#ditConta"); if(co) co.textContent = "—";
-  const ag=$("#ditAgora"); if(ag) ag.hidden = true;
-  const md=$("#ditModo"); if(md) md.textContent = "";
-  DIT.hist = null; DIT.suave = 0; ditMedidor(0); ditDesenhar();
-  if(!falhou){ const b=$("#ditBloco"); if(b) b.hidden = true; }
-}
-
+/* ================= POPUP DE VOZ =================
+   O botão "Ditar" da ficha abre o painel do Charles por cima da tela — o
+   MESMO painel de sempre, inteiro: "Toque e fale o atendimento", ditado
+   rápido / gravar consulta, rascunho, ajustes. Nenhum sistema paralelo. */
 function abrirDitado(){
   if(!pode("atender")){ toast("Seu perfil não registra atendimento."); return; }
-  $("#ditFundo").hidden = false;
-  /* "Mais opções de voz" recebe a coluna antiga inteira, viva, na primeira
-     abertura — nada do Charles foi apagado, só saiu da frente */
-  const destino = $("#ditMaisCorpo"), antiga = $("#vozAntiga");
-  if(destino && antiga && antiga.parentElement !== destino){
-    destino.appendChild(antiga); antiga.hidden = false;
-    antiga.style.cssText = 'border:none;padding:0;background:none;box-shadow:none';
+  const destino = $("#ditCorpo"), painel = $("#vozAntiga");
+  if(destino && painel && painel.parentElement !== destino){
+    destino.appendChild(painel);
+    painel.style.cssText = 'border:none;box-shadow:none;background:none';
   }
-  setTimeout(()=>{ const c=$("#ditChave"); if(c) c.focus(); }, 60);
+  if(painel) painel.hidden = false;
+  $("#ditFundo").hidden = false;
+  setTimeout(()=>{ const m=$("#micBtn"); if(m) m.focus(); }, 60);
 }
 function fecharDitado(){
-  if(DIT.ligado) ditDesligar();
+  if(typeof VOZAG !== "undefined" && VOZAG.gravando){
+    if(!confirm("A gravação está em andamento. Parar agora e mandar para leitura?")) return;
+    agParar();
+  }
+  if(modo !== "off"){ pararEscuta(); setVoice("idle","Toque e fale o atendimento",
+    "Paciente, procedimento, dente, complexidade e materiais."); }
   const f = $("#ditFundo"); if(f) f.hidden = true;
 }
 
 function ligarDitado(){
   const abrir = $("#abrirDitadoBtn");
   if(abrir) abrir.addEventListener("click", abrirDitado);
-  const ch = $("#ditChave");
-  if(ch) ch.addEventListener("click", ()=>{ DIT.ligado ? ditDesligar() : ditLigar(); });
   const fe = $("#ditFechar");
   if(fe) fe.addEventListener("click", fecharDitado);
-  const ag = $("#ditAgora");
-  if(ag) ag.addEventListener("click", ()=>{ if(DIT.ligado) ditAplicar(); });
-  try{ DIT.filtro = localStorage.getItem("iadent.ditFiltro") !== "0"; }catch(e){}
-  ditAplicarFiltro();
-  const fl = $("#ditFiltro");
-  if(fl) fl.addEventListener("click", ()=>{
-    DIT.filtro = !DIT.filtro;
-    try{ localStorage.setItem("iadent.ditFiltro", DIT.filtro ? "1" : "0"); }catch(e){}
-    ditAplicarFiltro(); ditModo();
-    /* a transcrição troca de fonte junto com o filtro */
-    if(DIT.ligado && DIT.rec && ditAceitaTrilha()){
-      DIT.usarTrilha = DIT.filtro; DIT.recebeuTexto = false; DIT.falaMs = 0;
-      try{ DIT.rec.stop(); }catch(e){}
-    }
-  });
   const fundo = $("#ditFundo");
   if(fundo) fundo.addEventListener("click", e=>{ if(e.target===fundo) fecharDitado(); });
   addEventListener("keydown", e=>{
     if(e.key==="Escape" && fundo && !fundo.hidden) fecharDitado();
   });
-  /* aba escondida com microfone aberto é microfone aberto sem ninguém olhando */
-  document.addEventListener("visibilitychange", ()=>{
-    if(document.hidden && DIT.ligado) ditDesligar();
+  try{ VFX.filtro = localStorage.getItem("iadent.ditFiltro") !== "0"; }catch(e){}
+  vfxAplicarFiltro();
+  const fl = $("#vozFiltro");
+  if(fl) fl.addEventListener("click", ()=>{
+    VFX.filtro = !VFX.filtro;
+    try{ localStorage.setItem("iadent.ditFiltro", VFX.filtro ? "1" : "0"); }catch(e){}
+    vfxAplicarFiltro();
+    /* no ditado, a transcrição troca de fonte junto com o filtro */
+    if(VFX.dono === "ditado" && rec && vfxAceitaTrilha()){
+      VFX.recUsaTrilha = VFX.filtro && !!VFX.trilha;
+      VFX.recebeuTexto = false; VFX.falaMs = 0;
+      try{ rec.stop(); }catch(e){}
+    }
+    vfxModo();
   });
-  addEventListener("resize", ditDesenhar);
+  addEventListener("resize", vfxDesenhar);
 }
 
 function renderFicha(){
@@ -4699,7 +4493,6 @@ function renderAgente(){
       <div class="ag-grav ativo">
         <span class="ag-bola"></span>
         <span class="ag-relogio" id="agRelogio">00:00</span>
-        <span class="ag-nivel"><i id="agNivel"></i></span>
         <button class="btn primary" id="agParar">Parar e ler</button>
       </div>
       <div class="stage" style="margin-top:6px">${VOZAG.modo==="consulta"
@@ -4736,10 +4529,13 @@ function renderAgente(){
 
 async function agGravar(){
   if(VOZAG.gravando) return;
+  if(modo !== "off") pararEscuta();
   let fluxo;
   try{
-    fluxo = await navigator.mediaDevices.getUserMedia({audio:{
-      echoCancellation:true, noiseSuppression:true, autoGainControl:true}});
+    /* v94: grava o áudio JÁ filtrado. Sem porta de ruído: o agente precisa
+       ouvir também o paciente, que fala mais baixo e mais longe. */
+    await vfxAbrir("gravacao", {semPorta:true});
+    fluxo = VFX.trilha ? new MediaStream([VFX.trilha]) : VFX.stream;
   }catch(e){
     toast("Microfone negado — libere no cadeado da barra de endereço."); return;
   }
@@ -4764,7 +4560,6 @@ async function agGravar(){
   VOZAG.rec.start(1000);
   VOZAG.gravando = true; VOZAG.t0 = Date.now();
   renderAgente();
-  agMedidor(fluxo);
   VOZAG.relogio = setInterval(()=>{
     const seg = (Date.now()-VOZAG.t0)/1000;
     const el = $("#agRelogio"); if(el) el.textContent = agFmt(seg);
@@ -4801,6 +4596,7 @@ function agSoltar(){
   if(VOZAG.quadro){ cancelAnimationFrame(VOZAG.quadro); VOZAG.quadro=null; }
   if(VOZAG.audioCtx){ try{ VOZAG.audioCtx.close(); }catch(e){} VOZAG.audioCtx=null; VOZAG.analisador=null; }
   if(VOZAG.fluxo){ VOZAG.fluxo.getTracks().forEach(t=>t.stop()); VOZAG.fluxo=null; }
+  vfxFechar("gravacao");
 }
 
 function agParar(){
@@ -5329,6 +5125,8 @@ function criarRec(){
   r._consumidos = 0;
   r.onresult=e=>{
     if(falando) return;                      // ignora a própria voz do Charles
+    for(let i=e.resultIndex;i<e.results.length;i++)
+      if(e.results[i].isFinal && (e.results[i][0].transcript||"").trim()) VFX.recebeuTexto = true;
     let interim="", finais="";
     for(let i=Math.max(e.resultIndex, r._consumidos); i<e.results.length; i++){
       const res=e.results[i];
@@ -5383,9 +5181,10 @@ function criarRec(){
   };
   r.onend=()=>{
     r._consumidos = 0;                       // sessão nova, contagem nova
-    if(!desligando && modo!=="off"){ try{ r.start(); }catch(e){} return; }
+    if(!desligando && modo!=="off"){ try{ recStart(r); }catch(e){} return; }
     desligando=false;
-    if(modo==="off") setVoice("idle","Toque e fale o atendimento","Paciente, procedimento, dente, complexidade e materiais.");
+    if(modo==="off"){ vfxFechar("ditado");
+      setVoice("idle","Toque e fale o atendimento","Paciente, procedimento, dente, complexidade e materiais."); }
   };
   return r;
 }
@@ -5453,23 +5252,27 @@ async function iniciar(novoModo){
   const motivo=motivoSemVoz();
   if(motivo){ setVoice("idle","Ditado bloqueado aqui", motivo); $("#wakeChk").checked=false;
     toast("Ditado indisponível neste contexto — use o rascunho por escrito."); return false; }
-  if(!await pedirMicrofone()){
+  if(typeof VOZAG !== "undefined" && VOZAG.gravando){
+    toast("Pare a gravação antes de ditar."); return false; }
+  if(!await vfxDitado() && !await pedirMicrofone()){
     setVoice("idle","Microfone negado","Libere no cadeado da barra de endereço e tente de novo.");
     $("#wakeChk").checked=false; toast("Permissão de microfone negada."); return false;
   }
   if(!rec) rec=criarRec();
   modo=novoModo;
   rec._consumidos = 0;
-  try{ rec.start(); }catch(e){}
+  try{ recStart(rec); }catch(e){}
   return true;
 }
 function pausarEscuta(){ limparSilencio(); desligando=true; try{ if(rec) rec.stop(); }catch(e){} }
-function pararEscuta(){ limparSilencio(); desligando=true; modo="off"; try{ if(rec) rec.stop(); }catch(e){} }
+function pararEscuta(){ limparSilencio(); desligando=true; modo="off"; try{ if(rec) rec.stop(); }catch(e){}
+  setTimeout(()=>{ if(modo==="off") vfxFechar("ditado"); }, 1500); }
 async function escutarResposta(){
   if(!SR || motivoSemVoz()){ return; }         // sem voz, o diálogo fica só na tela
   modo="resposta"; desligando=false;
+  await vfxDitado();
   if(!rec) rec=criarRec();
-  try{ rec.start(); }catch(e){}
+  try{ recStart(rec); }catch(e){}
   setVoice("listening","Ouvindo sua resposta…","Responda falando, ou toque em um botão do Charles.");
 }
 
@@ -18570,7 +18373,7 @@ window.MD = {
   buscarCep, formCorrigirCobranca, salvarCorrecaoPagamento, excluirDireto,
   pedirJustificativa, htmlCorrecoes, htmlRelExclusoes, atualizarAvisoExclusao, exclusoesParaMim,
   htmlDespTabela, htmlDespLancamentos,
-  DIT, abrirDitado, fecharDitado, ditLigar, ditDesligar, ditAplicar, ditMesclar,
+  VFX, vfxAbrir, vfxFechar, abrirDitado, fecharDitado,
   interpretar,
   ligarDitado, get fichaAtual(){ return ficha; }, set fichaAtual(v){ ficha = v; },
   montarTip, ligarTipGraficos, mostrarTip, esconderTip,
