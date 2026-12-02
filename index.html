@@ -1031,7 +1031,15 @@ input.travado{background:var(--surface-2);color:var(--ink-3);cursor:default}
   border:1px solid var(--line);background:var(--surface-2);margin-top:11px}
 .dit-onda.ouvindo{border-color:var(--ok);background:var(--ok-soft)}
 .dit-onda.silencio{border-color:var(--warn);background:var(--warn-soft)}
-canvas.dit-cv{flex:1;height:56px;width:100%;display:block}
+canvas.dit-cv{flex:1;height:64px;width:100%;display:block;min-width:0}
+.dit-filtro{display:flex;align-items:center;gap:8px;margin-top:9px;font-size:12px;
+  color:var(--ink-2);flex-wrap:wrap}
+.dit-filtro .minibtn.on{border-color:var(--ok);color:var(--ok);background:var(--ok-soft)}
+.dit-medidor{flex:1;min-width:90px;height:6px;border-radius:999px;background:var(--line);
+  position:relative;overflow:hidden}
+.dit-medidor i{position:absolute;left:0;top:0;bottom:0;width:0;border-radius:999px;
+  background:var(--ok);transition:width .08s linear}
+.dit-medidor b{position:absolute;top:-2px;bottom:-2px;width:2px;background:var(--warn);left:0}
 .dit-conta{font-family:var(--f-mono);font-size:14px;font-weight:600;min-width:92px;text-align:right}
 .dit-estado{display:flex;align-items:center;gap:8px;margin-top:9px;font-size:12.5px;
   color:var(--ink-2);flex-wrap:wrap}
@@ -1820,12 +1828,22 @@ html[data-toque="sim"] .item:hover{border-color:var(--line)}
         <span id="ditEstado">ligando o microfone…</span>
         <button class="minibtn" id="ditAgora" style="margin-left:auto" hidden>Preencher agora</button>
       </div>
+      <div class="dit-filtro">
+        <button class="minibtn on" id="ditFiltro" aria-pressed="true"
+          title="Corta motor, compressor, ar-condicionado, vento, trânsito e o apito do motor de alta">
+          Redução de ruído: ligada</button>
+        <span class="dit-medidor" title="Nível da voz; o traço laranja é o ruído da sala medido ao ligar">
+          <i id="ditNivelBarra"></i><b id="ditPisoMarca"></b></span>
+      </div>
+      <div style="font-size:11.5px;color:var(--ink-3);margin-top:5px" id="ditModo"></div>
       <div class="dit-erro" id="ditErro" hidden></div>
     </div>
 
     <div class="stage" style="margin-top:11px">Fale e <b>pare</b>. Depois de 5 segundos
       de silêncio os campos da ficha se preenchem sozinhos. Campo que você já
-      escreveu à mão não é sobrescrito, e nada é registrado sem você mandar.</div>
+      escreveu à mão não é sobrescrito, e nada é registrado sem você mandar.
+      <br><small style="color:var(--ink-3)">Barras verdes = voz; cinzas = ruído da
+      sala. Microfone a um palmo da boca rende mais que qualquer filtro.</small></div>
 
     <details class="dit-mais" id="ditMais">
       <summary>Mais opções de voz — gravar a consulta, escuta contínua, comandos</summary>
@@ -2042,7 +2060,7 @@ function enderecoPac(p){
 const UFS_PAC = ["AC","AL","AP","AM","BA","CE","DF","ES","GO","MA","MT","MS","MG",
   "PA","PB","PR","PE","PI","RJ","RN","RS","RO","RR","SC","SP","SE","TO"];
 
-const VERSAO = "v92 · 02/12/2026";
+const VERSAO = "v93 · 02/12/2026";
 
 const BACKEND = {
   url: "https://oqncwkwduiniiubklhwk.supabase.co",
@@ -3793,13 +3811,19 @@ let ficha=fichaVazia();
       encerrada; o popup passa a ser o dono do microfone enquanto estiver aberto. */
 
 const DIT = {
-  ctx:null, analisador:null, dados:null, stream:null, raf:null, rec:null,
+  ctx:null, analisador:null, visor:null, dados:null, stream:null, raf:null, rec:null,
   ligado:false, calibrando:true, amostras:[], piso:0.012,
-  ultimaFala:0, jaAplicou:true, texto:"", hist:null, msgAte:0
+  ultimaFala:0, jaAplicou:true, texto:"", hist:null, msgAte:0,
+  /* v93 — cadeia de filtros */
+  no:null, destino:null, trilha:null, porta:null, seco:null, molhado:null,
+  filtro:true, usarTrilha:false, portaAberta:true, portaAte:0,
+  recebeuTexto:false, falaMs:0, ultimoQuadro:0, ultimoPonto:0, pico:0,
+  reinicios:[], suave:0
 };
 const DIT_PAUSA = 5000;      /* 5 s de silêncio, como ele pediu */
+const DIT_PONTO_MS = 45;     /* uma barra a cada 45 ms: a onda mostra ~3 s */
 
-function ditHistZero(){ return new Array(46).fill(0).map(()=>({val:0.01, acima:false})); }
+function ditHistZero(n){ return new Array(n||70).fill(0).map(()=>({val:0, acima:false})); }
 
 function ditDizer(t, segurar){
   const el = $("#ditEstado"); if(!el) return;
@@ -3808,6 +3832,8 @@ function ditDizer(t, segurar){
 }
 const ditPodeFalar = () => performance.now() > DIT.msgAte;
 
+/* Nível medido DEPOIS dos filtros (antes da porta): o ronco do compressor,
+   do motor e do vento já saiu, então o que sobra é a faixa da voz. */
 function ditNivel(){
   if(!DIT.analisador) return 0;
   DIT.analisador.getByteTimeDomainData(DIT.dados);
@@ -3823,11 +3849,14 @@ function ditCalibrar(v){
   DIT.amostras.push(v);
   if(DIT.amostras.length >= 40){
     const a = DIT.amostras.slice().sort((x,y)=>x-y);
-    DIT.piso = Math.max(0.008, a[Math.floor(a.length/2)]*2.2 + 0.006);
+    DIT.piso = Math.max(0.006, a[Math.floor(a.length/2)]*2.2 + 0.004);
     DIT.calibrando = false;
     ditDizer("ouvindo — pode falar");
   }
 }
+
+/* -60 dB → 0, -12 dB → 1: em escala de decibéis a voz baixa também aparece */
+const ditEscala = v => Math.max(0, Math.min(1, (20*Math.log10(Math.max(v,1e-5)) + 60) / 48));
 
 function ditDesenhar(){
   const cv = $("#ditOnda"); if(!cv) return;
@@ -3835,23 +3864,34 @@ function ditDesenhar(){
   const r = cv.getBoundingClientRect();
   if(!r.width) return;
   const dpr = Math.min(devicePixelRatio||1, 2);
-  if(cv.width !== Math.round(r.width*dpr)){
+  if(cv.width !== Math.round(r.width*dpr) || cv.height !== Math.round(r.height*dpr)){
     cv.width = Math.round(r.width*dpr); cv.height = Math.round(r.height*dpr);
   }
   c2.setTransform(dpr,0,0,dpr,0,0);
   c2.clearRect(0,0,r.width,r.height);
-  const h = DIT.hist || (DIT.hist = ditHistZero());
-  const meio = r.height/2, n = h.length, passo = r.width/n;
-  const larg = Math.max(2, Math.min(4, passo-3));
+  /* quantas barras cabem: uma a cada ~5 px */
+  const nBarras = Math.max(30, Math.min(110, Math.floor(r.width/5)));
+  let h = DIT.hist || (DIT.hist = ditHistZero(nBarras));
+  if(h.length !== nBarras){
+    h = DIT.hist = (h.length > nBarras ? h.slice(h.length-nBarras)
+      : ditHistZero(nBarras-h.length).concat(h));
+  }
   const raiz = getComputedStyle(document.documentElement);
   const corFala  = (raiz.getPropertyValue("--ok")||"#1C7048").trim();
   const corRuido = (raiz.getPropertyValue("--ink-3")||"#7C848D").trim();
-  for(let i=0;i<n;i++){
+  const meio = r.height/2, passo = r.width/nBarras;
+  const larg = Math.max(2, Math.min(3.2, passo-1.6));
+  /* linha do meio: a onda "respira" a partir dela */
+  c2.globalAlpha = .25; c2.fillStyle = corRuido;
+  c2.fillRect(0, meio-.5, r.width, 1);
+  for(let i=0;i<nBarras;i++){
     const v = h[i];
-    const alt = Math.max(larg, Math.min(1, v.val/0.28) * (r.height*0.9));
+    /* as barras mais antigas somem à esquerda */
+    const idade = 0.35 + 0.65*(i/(nBarras-1));
+    const alt = Math.max(2, ditEscala(v.val) * (r.height*0.94));
     const x = i*passo + (passo-larg)/2, y = meio - alt/2;
     c2.fillStyle = v.acima ? corFala : corRuido;
-    c2.globalAlpha = v.acima ? 1 : .55;
+    c2.globalAlpha = (v.acima ? 1 : .5) * idade;
     c2.beginPath();
     if(c2.roundRect) c2.roundRect(x,y,larg,alt,larg/2); else c2.rect(x,y,larg,alt);
     c2.fill();
@@ -3859,18 +3899,64 @@ function ditDesenhar(){
   c2.globalAlpha = 1;
 }
 
+function ditMedidor(v){
+  const b = $("#ditNivelBarra"), m = $("#ditPisoMarca");
+  DIT.suave = DIT.suave*0.6 + v*0.4;
+  if(b){
+    b.style.width = (ditEscala(DIT.suave)*100).toFixed(1)+"%";
+    b.style.background = (!DIT.calibrando && DIT.suave > DIT.piso) ? "var(--ok)" : "var(--ink-3)";
+  }
+  if(m) m.style.left = DIT.calibrando ? "0" : (ditEscala(DIT.piso)*100).toFixed(1)+"%";
+}
+
+/* Porta de ruído: entre uma frase e outra o fundo cai 18 dB, para o
+   reconhecimento não tentar "entender" o compressor. Abre na hora, fecha
+   devagar e segura 350 ms — senão come o fim das palavras. */
+function ditPorta(acima, agora){
+  if(!DIT.porta || !DIT.ctx) return;
+  if(acima) DIT.portaAte = agora + 350;
+  const abrir = DIT.calibrando || !DIT.filtro || agora < DIT.portaAte;
+  if(abrir === DIT.portaAberta) return;
+  DIT.portaAberta = abrir;
+  const t = DIT.ctx.currentTime;
+  DIT.porta.gain.cancelScheduledValues(t);
+  DIT.porta.gain.setTargetAtTime(abrir ? 1 : 0.125, t, abrir ? 0.008 : 0.12);
+}
+
 function ditLaco(){
   DIT.raf = requestAnimationFrame(ditLaco);
   if(!DIT.ligado) return;
+  const agora = performance.now();
+  const dt = DIT.ultimoQuadro ? Math.min(100, agora - DIT.ultimoQuadro) : 16;
+  DIT.ultimoQuadro = agora;
   const v = ditNivel();
   if(DIT.calibrando) ditCalibrar(v);
   const acima = !DIT.calibrando && v > DIT.piso;
-  (DIT.hist = DIT.hist || ditHistZero()).push({val:v, acima});
-  if(DIT.hist.length > 46) DIT.hist.shift();
+  ditPorta(acima, agora);
+  ditMedidor(v);
+  if(acima) DIT.falaMs += dt;
+
+  /* a onda anda a passo fixo; cada barra guarda o pico do intervalo */
+  DIT.pico = Math.max(DIT.pico, v);
+  DIT.picoAcima = DIT.picoAcima || acima;
+  if(agora - DIT.ultimoPonto >= DIT_PONTO_MS){
+    DIT.ultimoPonto = agora;
+    (DIT.hist = DIT.hist || ditHistZero()).push({val:DIT.pico, acima:DIT.picoAcima});
+    DIT.hist.shift();
+    DIT.pico = 0; DIT.picoAcima = false;
+  }
   ditDesenhar();
   if(DIT.calibrando) return;
 
-  const agora = performance.now();
+  /* Rede de segurança do áudio filtrado: se a pessoa já falou 7 s e o
+     reconhecimento não devolveu nada, volta a ouvir o microfone direto.
+     Melhor texto sem filtro do que filtro sem texto. */
+  if(DIT.usarTrilha && !DIT.recebeuTexto && DIT.falaMs > 7000 && DIT.rec){
+    DIT.usarTrilha = false;
+    ditModo();
+    try{ DIT.rec.stop(); }catch(e){}   /* onend religa, agora sem a trilha */
+  }
+
   if(acima){ DIT.ultimaFala = agora; DIT.jaAplicou = false; }
   const quieto = agora - DIT.ultimaFala;
   const caixa = $("#ditCaixa"), conta = $("#ditConta");
@@ -3960,19 +4046,145 @@ function ditAplicar(){
   }
 }
 
+/* ---------- cadeia de áudio ----------
+   Do microfone para a voz, em ordem:
+   1. o próprio navegador: cancelamento de eco, supressão de ruído e ganho
+      automático (o filtro de ruído do Chrome/Android, treinado em voz);
+   2. dois passa-altas em 160 Hz: ronco de motor, compressor, ar-condicionado,
+      carro passando e rajada de vento ficam quase todos abaixo disso (o
+      reconhecimento de voz trabalha acima de 300 Hz — nada se perde);
+   3. cortes estreitos em 60/120/180 Hz: zumbido da rede elétrica (60 Hz no
+      Brasil) e de motores ligados nela;
+   4. dois passa-baixas em 7,5 kHz: o apito do motor de alta e o chiado do sugador
+      ficam acima; a voz que o reconhecimento usa fica abaixo;
+   5. realce suave em 2,5 kHz: consoantes mais nítidas;
+   6. porta de ruído (ditPorta) e compressor: o fundo cai entre as frases e a
+      voz chega num volume constante, perto ou longe do microfone. */
+function ditMontarCadeia(){
+  const c = DIT.ctx, s = c.createMediaStreamSource(DIT.stream);
+  const bq = (tipo, f, q, g)=>{ const b=c.createBiquadFilter(); b.type=tipo;
+    b.frequency.value=f; if(q!=null) b.Q.value=q; if(g!=null) b.gain.value=g; return b; };
+  const etapas = [
+    bq("highpass",160,0.707), bq("highpass",160,0.707),
+    bq("notch",60,30), bq("notch",120,30), bq("notch",180,30),
+    bq("lowpass",7500,0.707), bq("lowpass",7500,0.707), bq("peaking",2500,1,3)
+  ];
+  let ant = s;
+  etapas.forEach(e=>{ ant.connect(e); ant = e; });
+
+  /* analisador ANTES da porta: decide o que é voz sem ser enganado por ela */
+  DIT.analisador = c.createAnalyser();
+  DIT.analisador.fftSize = 1024; DIT.analisador.smoothingTimeConstant = .45;
+  DIT.dados = new Uint8Array(DIT.analisador.fftSize);
+  ant.connect(DIT.analisador);
+
+  DIT.porta = c.createGain(); DIT.porta.gain.value = 1; DIT.portaAberta = true;
+  ant.connect(DIT.porta);
+  const comp = c.createDynamicsCompressor();
+  comp.threshold.value = -30; comp.knee.value = 12; comp.ratio.value = 4;
+  comp.attack.value = 0.004; comp.release.value = 0.2;
+  const ganho = c.createGain(); ganho.gain.value = 1.8;
+  DIT.porta.connect(comp); comp.connect(ganho);
+
+  /* chave do filtro: mistura molhado (filtrado) e seco (só o do navegador) */
+  DIT.molhado = c.createGain(); DIT.seco = c.createGain();
+  ganho.connect(DIT.molhado); s.connect(DIT.seco);
+  DIT.destino = c.createMediaStreamDestination();
+  DIT.molhado.connect(DIT.destino); DIT.seco.connect(DIT.destino);
+  DIT.trilha = DIT.destino.stream.getAudioTracks()[0] || null;
+  DIT.etapas = etapas; DIT.fonte = s;
+  ditAplicarFiltro();
+}
+
+function ditAplicarFiltro(){
+  const b = $("#ditFiltro");
+  if(b){
+    b.classList.toggle("on", DIT.filtro);
+    b.setAttribute("aria-pressed", String(DIT.filtro));
+    b.textContent = "Redução de ruído: " + (DIT.filtro ? "ligada" : "desligada");
+  }
+  if(!DIT.ctx || !DIT.molhado) return;
+  const t = DIT.ctx.currentTime;
+  DIT.molhado.gain.setTargetAtTime(DIT.filtro ? 1 : 0, t, 0.02);
+  DIT.seco.gain.setTargetAtTime(DIT.filtro ? 0 : 1, t, 0.02);
+  /* desligado = o analisador também ouve o som cru, para comparar */
+  try{
+    DIT.fonte.disconnect(DIT.analisador);
+  }catch(e){}
+  try{
+    DIT.etapas[DIT.etapas.length-1].disconnect(DIT.analisador);
+  }catch(e){}
+  (DIT.filtro ? DIT.etapas[DIT.etapas.length-1] : DIT.fonte).connect(DIT.analisador);
+  /* o piso muda com o filtro: mede de novo */
+  DIT.calibrando = true; DIT.amostras = [];
+  if(DIT.ligado) ditDizer("medindo o ruído da sala…");
+}
+
+/* O Chrome de computador (135+) aceita a trilha de áudio já filtrada no
+   reconhecimento. O do celular ainda não: lá o reconhecimento abre o
+   microfone por conta própria, com o filtro de voz do aparelho. */
+function ditAceitaTrilha(){
+  const ua = navigator.userAgent || "";
+  if(/Android|iPhone|iPad|Mobile/i.test(ua)) return false;
+  const m = ua.match(/(?:Chrome|Edg)\/(\d+)/);
+  return !!(m && +m[1] >= 135);
+}
+
+function ditModo(){
+  const el = $("#ditModo"); if(!el) return;
+  if(!DIT.rec){ el.textContent = ""; return; }
+  el.textContent = DIT.usarTrilha && DIT.filtro
+    ? "O texto é transcrito do áudio já filtrado."
+    : ditAceitaTrilha()
+      ? "O texto é transcrito direto do microfone (com o filtro de voz do navegador)."
+      : "Neste aparelho o texto usa o filtro de voz do próprio celular; a onda mostra o som já filtrado.";
+}
+
 /* ---------- reconhecimento ---------- */
+function ditStartRec(r){
+  if(DIT.usarTrilha && DIT.trilha && DIT.trilha.readyState === "live"){
+    try{ r.start(DIT.trilha); return; }
+    catch(e){ if(e && e.name === "InvalidStateError") throw e; DIT.usarTrilha = false; ditModo(); }
+  }
+  r.start();
+}
+
 function ditIniciarRec(){
   const RC = window.SpeechRecognition || window.webkitSpeechRecognition;
   if(!RC) return false;
   const r = new RC();
   r.lang = "pt-BR"; r.continuous = true; r.interimResults = false;
+  r.maxAlternatives = 1;
   r.onresult = e=>{
     for(let i=e.resultIndex;i<e.results.length;i++)
-      if(e.results[i].isFinal) DIT.texto += " " + e.results[i][0].transcript;
+      if(e.results[i].isFinal){
+        const t = (e.results[i][0].transcript||"").trim();
+        if(t){ DIT.texto += " " + t; DIT.recebeuTexto = true; }
+      }
   };
-  r.onerror = ()=>{};
-  r.onend = ()=>{ if(DIT.ligado){ try{ r.start(); }catch(e){} } };
-  try{ r.start(); DIT.rec = r; return true; }catch(e){ return false; }
+  r.onerror = ev=>{
+    const er = ev && ev.error;
+    if(er === "not-allowed" || er === "service-not-allowed"){
+      $("#ditErro").hidden = false;
+      $("#ditErro").innerHTML = "<b>O navegador bloqueou a transcrição.</b> A onda "
+        + "funciona; para o texto, libere o microfone para iadent.com.br.";
+    }
+    /* "audio-capture" com a trilha filtrada: volta ao microfone direto */
+    if(er === "audio-capture" && DIT.usarTrilha){ DIT.usarTrilha = false; ditModo(); }
+  };
+  /* O Chrome encerra a escuta sozinho de tempos em tempos; religa. Se
+     estiver caindo em sequência (rede ruim), espera um pouco entre as
+     tentativas em vez de martelar. */
+  r.onend = ()=>{
+    if(!DIT.ligado) return;
+    const agora = performance.now();
+    DIT.reinicios = DIT.reinicios.filter(t=>agora-t < 5000); DIT.reinicios.push(agora);
+    const espera = DIT.reinicios.length > 3 ? 1200 : 0;
+    setTimeout(()=>{ if(DIT.ligado && DIT.rec === r){ try{ ditStartRec(r); }catch(e){} } }, espera);
+  };
+  DIT.usarTrilha = ditAceitaTrilha() && !!DIT.trilha;
+  DIT.recebeuTexto = false; DIT.falaMs = 0; DIT.reinicios = [];
+  try{ ditStartRec(r); DIT.rec = r; ditModo(); return true; }catch(e){ return false; }
 }
 
 async function ditLigar(){
@@ -3983,8 +4195,12 @@ async function ditLigar(){
      não funciona */
   try{ if(typeof pararEscuta === "function") pararEscuta(); }catch(e){}
   try{
+    /* v93: o filtro de ruído do próprio navegador volta a ficar LIGADO — a
+       v92 o desligava para medir o silêncio, mas a cadeia abaixo mede depois
+       dos filtros. voiceIsolation é ignorado onde não existe. */
     DIT.stream = await navigator.mediaDevices.getUserMedia({audio:{
-      echoCancellation:true, noiseSuppression:false, autoGainControl:false}});
+      echoCancellation:true, noiseSuppression:true, autoGainControl:true,
+      channelCount:1, voiceIsolation:true}});
   }catch(e){
     $("#ditErro").hidden = false;
     $("#ditErro").innerHTML = "<b>Sem acesso ao microfone.</b> O navegador recusou "
@@ -3994,15 +4210,11 @@ async function ditLigar(){
   }
   DIT.ctx = new (window.AudioContext||window.webkitAudioContext)();
   if(DIT.ctx.state === "suspended") await DIT.ctx.resume();
-  const src = DIT.ctx.createMediaStreamSource(DIT.stream);
-  DIT.analisador = DIT.ctx.createAnalyser();
-  DIT.analisador.fftSize = 1024; DIT.analisador.smoothingTimeConstant = .45;
-  DIT.dados = new Uint8Array(DIT.analisador.fftSize);
-  src.connect(DIT.analisador);
+  ditMontarCadeia();
 
   DIT.ligado = true; DIT.calibrando = true; DIT.amostras = [];
   DIT.ultimaFala = performance.now(); DIT.jaAplicou = true; DIT.texto = "";
-  DIT.hist = ditHistZero();
+  DIT.hist = null; DIT.pico = 0; DIT.ultimoPonto = 0; DIT.ultimoQuadro = 0; DIT.suave = 0;
 
   $("#ditPonto").classList.add("on");
   $("#ditChave").classList.add("on");
@@ -4025,8 +4237,10 @@ function ditDesligar(falhou){
   DIT.ligado = false;
   if(DIT.rec){ try{ DIT.rec.onend = null; DIT.rec.stop(); }catch(e){} DIT.rec = null; }
   if(DIT.stream){ DIT.stream.getTracks().forEach(t=>t.stop()); DIT.stream = null; }
+  if(DIT.trilha){ try{ DIT.trilha.stop(); }catch(e){} DIT.trilha = null; }
   if(DIT.ctx){ try{ DIT.ctx.close(); }catch(e){} DIT.ctx = null; }
-  DIT.analisador = null;
+  DIT.analisador = null; DIT.porta = null; DIT.destino = null;
+  DIT.molhado = null; DIT.seco = null; DIT.fonte = null; DIT.etapas = null;
   if(DIT.raf){ cancelAnimationFrame(DIT.raf); DIT.raf = null; }
   const po=$("#ditPonto"), ch=$("#ditChave"), cx=$("#ditCaixa");
   if(po) po.classList.remove("on");
@@ -4035,7 +4249,8 @@ function ditDesligar(falhou){
   const sub=$("#ditSub"); if(sub) sub.textContent = "desligado — toque para começar";
   const co=$("#ditConta"); if(co) co.textContent = "—";
   const ag=$("#ditAgora"); if(ag) ag.hidden = true;
-  DIT.hist = ditHistZero(); ditDesenhar();
+  const md=$("#ditModo"); if(md) md.textContent = "";
+  DIT.hist = null; DIT.suave = 0; ditMedidor(0); ditDesenhar();
   if(!falhou){ const b=$("#ditBloco"); if(b) b.hidden = true; }
 }
 
@@ -4065,6 +4280,19 @@ function ligarDitado(){
   if(fe) fe.addEventListener("click", fecharDitado);
   const ag = $("#ditAgora");
   if(ag) ag.addEventListener("click", ()=>{ if(DIT.ligado) ditAplicar(); });
+  try{ DIT.filtro = localStorage.getItem("iadent.ditFiltro") !== "0"; }catch(e){}
+  ditAplicarFiltro();
+  const fl = $("#ditFiltro");
+  if(fl) fl.addEventListener("click", ()=>{
+    DIT.filtro = !DIT.filtro;
+    try{ localStorage.setItem("iadent.ditFiltro", DIT.filtro ? "1" : "0"); }catch(e){}
+    ditAplicarFiltro(); ditModo();
+    /* a transcrição troca de fonte junto com o filtro */
+    if(DIT.ligado && DIT.rec && ditAceitaTrilha()){
+      DIT.usarTrilha = DIT.filtro; DIT.recebeuTexto = false; DIT.falaMs = 0;
+      try{ DIT.rec.stop(); }catch(e){}
+    }
+  });
   const fundo = $("#ditFundo");
   if(fundo) fundo.addEventListener("click", e=>{ if(e.target===fundo) fecharDitado(); });
   addEventListener("keydown", e=>{
