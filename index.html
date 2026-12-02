@@ -1213,19 +1213,29 @@ html[data-toque="sim"] .item:hover{border-color:var(--line)}
 .tab .badge-n{position:absolute;top:4px;right:6px;min-width:18px;height:18px;padding:0 5px;
   border-radius:9px;background:var(--warn);color:#fff;font-size:11px;font-weight:700;
   line-height:18px;text-align:center;pointer-events:none}
+/* v91 — "ajustar ao tamanho da tela, diminuindo menos": em tela estreita
+   as molduras empilhadas (janela 14px + cartão 14px + caixa 6px, de cada
+   lado) comiam 72 dos 360 px. O desenho é vetorial — maior continua nítido. */
+@media (max-width:560px){
+  .od-2d{padding:4px}
+  .od-2d .card, .od-previa .card, #odontoBox .card{padding:6px}
+  .arcada{padding:1px;margin-top:6px}
+}
 /* v90 — celular deitado: desenho ao lado do painel, cabendo na altura */
 @media (orientation:landscape) and (max-height:560px){
   .arcada svg{max-height:calc(100dvh - 96px)}
   .od-palco{flex-direction:row}
   .od-cena{min-height:0}
-  .od-lado{width:38%;max-width:320px;max-height:none;border-top:none;
+  .od-lado{width:34%;max-width:250px;max-height:none;border-top:none;
     border-left:1px solid var(--line)}
   .od-barra{padding:6px 12px}
   .od-2d{padding:6px 8px}
   .od-2d .card{margin-top:0;padding:8px}
-  .od-2d .legenda, .od-2d .card > .row{display:none}
-  .od-2d .arcada{margin-top:4px}
-  .od-2d .arcada svg{max-height:calc(100dvh - 128px)}
+  /* !important: cabeçalho e cartão trazem estilo no próprio elemento */
+  .od-2d .legenda, .od-2d .card > .row, .od-2d .card > div:first-child{display:none !important}
+  .od-2d .card{padding:2px;border:none;background:none;margin-top:0 !important}
+  .od-2d .arcada{margin-top:0}
+  .od-2d .arcada svg{max-height:calc(100dvh - 68px)}
 }
 </style>
 
@@ -1550,7 +1560,7 @@ html[data-toque="sim"] .item:hover{border-color:var(--line)}
         <button role="tab" aria-selected="false" data-fin="recebidos">Recebimentos</button>
         <button role="tab" aria-selected="false" data-fin="notas">Notas fiscais</button>
         <button role="tab" aria-selected="false" data-fin="despesas">Despesas</button>
-        <button role="tab" aria-selected="false" data-fin="exclusoes">Exclusões</button>
+        <button role="tab" aria-selected="false" data-fin="exclusoes">Exclusões e correções</button>
         <button role="tab" aria-selected="false" data-fin="producao">Produção</button>
         <button role="tab" aria-selected="false" data-fin="precos">Preços</button>
         <button role="tab" aria-selected="false" data-fin="taxas">Taxas da maquininha</button>
@@ -1930,7 +1940,7 @@ function enderecoPac(p){
 const UFS_PAC = ["AC","AL","AP","AM","BA","CE","DF","ES","GO","MA","MT","MS","MG",
   "PA","PB","PR","PE","PI","RJ","RN","RS","RO","RR","SC","SP","SE","TO"];
 
-const VERSAO = "v90 · 02/12/2026";
+const VERSAO = "v91 · 02/12/2026";
 
 const BACKEND = {
   url: "https://oqncwkwduiniiubklhwk.supabase.co",
@@ -2604,6 +2614,10 @@ const DB = {
       ]);
       S.despesas = dsp; S.catDespesa = cat; S.despFixas = fix; S.fluxoMes = fm;
       S.exclusoes = exc;
+      try{
+        S.correcoes = await DB.rest("GET","vw_correcoes?select=id,tabela,registro_id,cobranca_id,"+
+          "resumo,campos,antes,depois,motivo,autor,feito_em&order=feito_em.desc");
+      }catch(e){ S.correcoes = null; }
     }catch(e){ /* sem a atualização de despesas no banco, a tela diz isso */ }
 
     /* contas de recebimento: SÓ o apelido vem por aqui. Banco, agência,
@@ -5491,7 +5505,7 @@ const maxDe = (lista, campo, k) =>
   lista.length ? Math.max(...lista.map(f=>medidaDe(f)[campo]*(k||1))) : 0;
 
 function quadroOdonto(supO, infO, decSup, decInf, esperados, estados){
-  const MARG = 16;
+  const MARG = 6;
   const lSup = colunas2D(supO, 0).largura;
   const lInf = colunas2D(infO, 0).largura;
   const lDecS = colunas2D(decSup, 0).largura, lDecI = colunas2D(decInf, 0).largura;
@@ -7732,6 +7746,7 @@ function abrirPaciente(id){
           ${a.editadoPor?`<div class="audit">editado por ${a.editadoPor} em ${a.editadoEm}</div>`:""}
           ${editaPront||pode("caixa")?`<div class="rowbtns">
             ${editaPront?`<button class="minibtn" data-edit="${a.id}">Editar atendimento</button>`:""}
+            ${ehProprietario()?`<button class="minibtn" data-atdexcl="${a.id}" style="color:var(--crit)">Excluir atendimento</button>`:""}
             ${pode("caixa") && !(S.cobrancas||[]).some(c=>c.atendimento_id===a.id)
               ? `<button class="minibtn" data-cobrar="${a.id}">Gerar cobrança</button>`:""}
           </div>`:""}
@@ -7742,6 +7757,16 @@ function abrirPaciente(id){
   const bod=$("#fichaOdonto"); if(bod) bod.addEventListener("click", ()=>abrirJanelaOdonto(id));
   const bp=$("#editPac"); if(bp) bp.addEventListener("click", ()=>editarPaciente(id));
   d.querySelectorAll("button[data-edit]").forEach(b=>b.addEventListener("click", ()=>editarAtendimento(b.dataset.edit)));
+  d.querySelectorAll("button[data-atdexcl]").forEach(b=>b.addEventListener("click", ()=>{
+    const a = (S.atendimentos||[]).find(x=>x.id===b.dataset.atdexcl); if(!a) return;
+    excluirDireto("atendimentos", MODO==="nuvem" ? UID.atd[a.id] : a.id,
+      "Atendimento de "+fmtData(a.data)+" — "+a.proc+(a.regiao?" ("+a.regiao+")":""),
+      "linha", async ()=>{
+        if(MODO==="nuvem"){ try{ await DB.carregarTudo(); }catch(_){} }
+        else{ S.atendimentos = S.atendimentos.filter(x=>x.id!==a.id); save(); }
+        renderAll(); abrirPaciente(id);
+      });
+  }));
   d.querySelectorAll("button[data-cobrar]").forEach(b=>b.addEventListener("click", async ()=>{
     await abrirConferencia(b.dataset.cobrar);
     document.querySelector(".tab[data-scr='hoje']").click();
@@ -7862,6 +7887,8 @@ function editarPaciente(id){
       <div class="row"><button class="btn primary" style="flex:1" id="edSalvar">${
         novo?"Cadastrar paciente":"Salvar ficha"}</button>
         <button class="btn" id="edCancelar">Cancelar</button></div>
+      ${!novo && ehProprietario()?`<div class="rowbtns" style="margin-top:6px">
+        <button class="minibtn" id="edExcluirPac" style="color:var(--crit)">Excluir ficha do paciente</button></div>`:""}
     </div>`;
   if(novo) setTimeout(()=>{ const n=$("#edNome"); if(n) n.focus(); }, 60);
   mascarar("#edCpf", fmtCpf);
@@ -7871,6 +7898,32 @@ function editarPaciente(id){
   ligarCep("#edCep", {log:"#edLog", bairro:"#edBairro", cidade:"#edCidade", uf:"#edUf", num:"#edNum"});
   $("#edCancelar").addEventListener("click", ()=>{
     if(novo){ pacAberto=null; renderPacientes(); } else abrirPaciente(id);
+  });
+  /* v91 — o dentista-proprietário exclui a ficha (cadastro, anamnese,
+     odontograma, atendimentos e agenda) com justificativa. Cobrança não vai
+     junto: o banco recusa enquanto houver, para o dinheiro não sumir. */
+  const exP = $("#edExcluirPac");
+  if(exP) exP.addEventListener("click", ()=>{
+    const p = pacById(id); if(!p) return;
+    const ncob = cobrancasDe(id).length;
+    if(ncob){
+      toast("Este paciente tem "+ncob+" cobrança(s). Exclua as cobranças primeiro, cada uma com a sua justificativa.");
+      return;
+    }
+    const nAtd = (S.atendimentos||[]).filter(a=>a.pac===id).length;
+    excluirDireto("pacientes", MODO==="nuvem" ? UID.pac[id] : id,
+      "Ficha de "+p.nome+" — cadastro, anamnese, odontograma, "+nAtd+" atendimento(s) e agenda",
+      "linha", async ()=>{
+        if(MODO==="nuvem"){ try{ await DB.carregarTudo(); }catch(_){} }
+        else{
+          S.pacientes = S.pacientes.filter(x=>x.id!==id);
+          S.atendimentos = (S.atendimentos||[]).filter(a=>a.pac!==id);
+          save();
+        }
+        pacAberto = null; renderAll();
+        document.querySelector(".tab[data-scr='pacientes']").click();
+        renderPacientes();
+      });
   });
   $("#edSalvar").addEventListener("click", ()=>{
     const nome=$("#edNome").value.trim();
@@ -12115,13 +12168,33 @@ function htmlFilaExclusao(semHistorico){
 }
 
 const ROTULO_TIPO_EXC = x => ({cobrancas:"Cobrança", pagamentos:"Pagamento",
-  cobranca_itens:"Item de cobrança"})[x.tabela] || "Despesa";
+  cobranca_itens:"Item de cobrança", atendimentos:"Atendimento", pacientes:"Ficha do paciente",
+  cobranca_parcelas:"Plano de pagamento"})[x.tabela] || "Despesa";
 
 /* v90 — "o Dr. Leonardo proprietário pode excluir sem 2ª aprovação, porém
    obrigatória justificativa". Só o perfil dentista-proprietário: o
    administrador comum continua na regra dos quatro olhos. Quem decide de
    verdade é o banco (excluir_direto confere perfil_atual()). */
 const ehProprietario = () => !!usuario && usuario.perfil === "DentistaProprietario";
+
+/* v91 — "justificativa sempre obrigatória". Toda correção de valor pede o
+   motivo antes de gravar; o banco recusa sem ele (gatilho correcao_registra)
+   e guarda o antes, o depois e o motivo em correcoes. Devolve null se a
+   pessoa desistir. */
+function pedirJustificativa(oQue){
+  let motivo = "", aviso = "";
+  for(;;){
+    motivo = prompt(aviso + "Justificativa da correção (obrigatória):\n\n" + oQue
+      + "\n\nFica registrada no relatório de correções, com o seu nome e a hora.", motivo);
+    if(motivo === null) return null;
+    motivo = motivo.trim();
+    if(motivo.length >= 5) return motivo;
+    aviso = "⚠ A justificativa é obrigatória (mínimo de 5 letras).\n\n";
+  }
+}
+async function corrigirNoBanco(alteracoes, motivo){
+  return await DB.rest("POST","rpc/corrigir", {p_alteracoes: alteracoes, p_motivo: motivo});
+}
 const ROTULO_EXCLUIR = () => ehProprietario() ? "excluir" : "pedir exclusão";
 
 async function excluirDireto(tabela, id, oQue, escopo, depois){
@@ -12196,8 +12269,53 @@ function htmlRelExclusoes(){
               + '<td>'+esc(x.observacao||"—")+'</td></tr>';
           }).join("")
         + '</tbody></table></div>'
-      : '<div class="empty">Nenhum pedido de exclusão até agora.</div>');
+      : '<div class="empty">Nenhum pedido de exclusão até agora.</div>')
+    + htmlCorrecoes();
 }
+/* v91 — o que cada correção mudou, de quê para quê, e por quê */
+const ROTULO_CAMPO_COR = {valor:"valor", valor_unitario:"unitário", quantidade:"quantidade",
+  descricao:"descrição", vencimento:"vencimento", competencia:"competência", pago_em:"data do pagamento",
+  forma_enum:"forma", forma:"forma", parcelas:"parcelas", antecipado:"antecipado", taxa:"taxa",
+  bandeira:"bandeira", maquininha_id:"maquininha", conta_id:"conta", categoria_id:"categoria",
+  dentista_id:"dentista", sala_id:"sala", parceiro_id:"parceiro", fornecedor:"fornecedor",
+  adquirente:"adquirente", tipo:"tipo", plano:"plano"};
+function fmtValorCor(k, v){
+  if(v === null || v === undefined || v === "") return "—";
+  if(k === "plano"){
+    const n = (v.parcelas||[]).length, soma = cent((v.parcelas||[]).reduce((a,p)=>a+Number(p.valor||0),0));
+    return n+" parcela(s), "+fmtBRL(soma);
+  }
+  if(["valor","valor_unitario","taxa"].includes(k)) return fmtBRL(Number(v));
+  if(["vencimento","competencia","pago_em"].includes(k)) return fmtData(String(v).slice(0,10));
+  if(k === "forma_enum" || k === "forma") return ROTULO_FORMA[v] || String(v);
+  if(/_id$/.test(k)) return "outro";
+  return esc(String(v));
+}
+function htmlCorrecoes(){
+  if(S.correcoes === null)
+    return '<div class="stage">Não consegui ler o registro de correções no banco.</div>';
+  const lista = S.correcoes || [];
+  const dt = v => v ? fmtData(String(v).slice(0,10)) : "—";
+  return '<div class="sec-h" style="margin-top:18px"><h2>Correções de valores</h2>'
+    + '<span class="hint">toda correção pede justificativa</span></div>'
+    + (lista.length
+      ? '<div class="rolar"><table class="tab-rel"><thead><tr><th>Quando</th><th>Tipo</th>'
+        + '<th>Lançamento</th><th>O que mudou</th><th>Justificativa</th><th>Quem</th></tr></thead><tbody>'
+        + lista.map(x=>{
+            const mud = (x.campos||[]).map(k=>{
+              /* o plano é guardado inteiro (descrição + parcelas), não numa chave "plano" */
+              const a = k === "plano" ? x.antes : (x.antes ? x.antes[k] : null);
+              const d = k === "plano" ? x.depois : (x.depois ? x.depois[k] : null);
+              return '<div><b>'+(ROTULO_CAMPO_COR[k]||k)+'</b>: '+fmtValorCor(k, a)+' → '+fmtValorCor(k, d)+'</div>';
+            }).join("");
+            return '<tr><td>'+dt(x.feito_em)+'</td><td>'+ROTULO_TIPO_EXC(x)+'</td>'
+              + '<td>'+esc(x.resumo||"—")+'</td><td style="font-size:12px">'+mud+'</td>'
+              + '<td>'+esc(x.motivo||"—")+'</td><td>'+esc(x.autor||"—")+'</td></tr>';
+          }).join("")
+        + '</tbody></table></div>'
+      : '<div class="empty">Nenhuma correção registrada até agora.</div>');
+}
+
 function ligarRelExclusoes(){
   ligarFilaExclusao();
   const b = $("#excImprimir"); if(b) b.addEventListener("click", ()=>window.print());
@@ -12808,17 +12926,24 @@ function ligarDespesas(){
     const linhas = nParc>1 ? serieParcelada(corpo, nParc,
         (($("#dsParcComp")||{}).value||"mes")==="mes") : [corpo];
     const editando = !!(despForm && despForm.id);
+    /* v91 — alterar despesa já lançada é correção: pede justificativa */
+    let motivo = null;
+    if(editando){
+      motivo = pedirJustificativa("Despesa: "+(despForm.descricao||"")+" — "+fmtBRL(despForm.valor)
+        + (Math.abs(valor-Number(despForm.valor||0))>0.004 ? " → "+fmtBRL(valor) : ""));
+      if(motivo === null) return;
+    }
 
     const ok = await naNuvem(async ()=>{
       if(editando && nParc>1){
         /* à vista virando parcelado: a linha que já existe vira a 1ª parcela
            (preserva id, histórico e o que já estiver apontando para ela) e as
            outras entram novas. */
-        await DB.rest("PATCH","despesas?id=eq."+despForm.id, linhas[0]);
+        await corrigirNoBanco([{tabela:"despesas", id:despForm.id, campos:linhas[0]}], motivo);
         await DB.rest("POST","despesas",
           linhas.slice(1).map(l=>({clinica_id:DB.clinica, criado_por:DB.meuId, ...l})));
       }else if(editando){
-        await DB.rest("PATCH","despesas?id=eq."+despForm.id, corpo);
+        await corrigirNoBanco([{tabela:"despesas", id:despForm.id, campos:corpo}], motivo);
       }else{
         await DB.rest("POST","despesas",
           linhas.map(l=>({clinica_id:DB.clinica, criado_por:DB.meuId, ...l})));
@@ -15543,17 +15668,22 @@ function ligarQuitacao(pacId, box){
     const linhas = lerRascunho().filter(x=>x.valor>0);
     const desc = $("#plDesc").value.trim() || null;
     if(!linhas.length && !desc){ toast("Informe ao menos uma parcela ou descreva o combinado."); return; }
+    /* v91 — plano novo entra direto; ALTERAR um plano que já existia
+       ("acordo futuro com o paciente") pede justificativa. O banco salva
+       tudo numa transação (salvar_plano) e guarda o plano antigo. */
+    const cobP = (S.cobrancas||[]).find(x=>x.id===cobId) || {};
+    const tinha = parcelasDoPlano(cobId).length > 0 || !!cobP.plano_descricao;
+    let motivo = null;
+    if(tinha){
+      motivo = pedirJustificativa("Plano de pagamento — "+(cobP.descricao||"cobrança")
+        + ": "+parcelasDoPlano(cobId).length+" parcela(s) → "+linhas.length+" parcela(s)");
+      if(motivo === null) return;
+    }
     if(MODO==="nuvem"){
       const bom = await naNuvem(async ()=>{
-        await DB.rest("PATCH","cobrancas?id=eq."+cobId, {plano_descricao:desc});
-        /* apagar e reescrever o plano inteiro é de propósito: diff de
-           plano com 4 parcelas não paga o que custa, e a auditoria
-           guarda cada versão com quem mexeu e quando */
-        await DB.rest("DELETE","cobranca_parcelas?cobranca_id=eq."+cobId
-          + "&pagamento_id=is.null");
-        if(linhas.length) await DB.rest("POST","cobranca_parcelas",
-          linhas.map((x,i)=>({cobranca_id:cobId, numero:i+1, valor:x.valor,
-            vencimento:x.vencimento, descricao:x.descricao, criado_por:DB.meuId})));
+        await DB.rest("POST","rpc/salvar_plano", {p_cobranca:cobId, p_descricao:desc,
+          p_parcelas: linhas.map(x=>({valor:x.valor, vencimento:x.vencimento, descricao:x.descricao})),
+          p_motivo: motivo});
         await DB.carregarCaixa();
       }, "plano de pagamento");
       if(!bom) return;
@@ -15822,13 +15952,18 @@ function formCorrigirCobranca(pacId, cobId){
     if(!Object.keys(campos).length && !mudados.length){ toast("Nada mudou."); return; }
     if(v < pago - 0.005 && !confirm("O novo valor ("+fmtBRL(v)+") fica abaixo do que o paciente já pagou ("
         + fmtBRL(pago)+"). Salvar assim?")) return;
+    const motivo = pedirJustificativa("Cobrança: "+(cob.descricao||"cobrança")+" — "+fmtBRL(cob.valor)
+      + (Math.abs(v-Number(cob.valor))>0.004 ? " → "+fmtBRL(v) : ""));
+    if(motivo === null) return;
 
     if(MODO==="nuvem"){
       const ok = await naNuvem(async ()=>{
-        if(Object.keys(campos).length) await DB.rest("PATCH","cobrancas?id=eq."+cobId, campos);
-        for(const i of mudados)
-          await DB.rest("PATCH","cobranca_itens?id=eq."+i.x.id,
-            {descricao:i.descricao, quantidade:i.quantidade, valor_unitario:i.valor_unitario, origem:"manual"});
+        /* uma chamada, uma transação, uma justificativa para tudo o que mudou */
+        const alt = [];
+        if(Object.keys(campos).length) alt.push({tabela:"cobrancas", id:cobId, campos});
+        mudados.forEach(i=>alt.push({tabela:"cobranca_itens", id:i.x.id,
+          campos:{descricao:i.descricao, quantidade:i.quantidade, valor_unitario:i.valor_unitario, origem:"manual"}}));
+        await corrigirNoBanco(alt, motivo);
         await DB.carregarCaixa(); await DB.carregarComposicao();
       }, "correção da cobrança");
       if(!ok) return;
@@ -16502,10 +16637,14 @@ async function salvarCorrecaoPagamento(pacId, edit, d){
   if(d.taxa !== null && d.taxa !== undefined){ campos.taxa = d.taxa; campos.taxa_pct = null; }
   else if(mexeTaxa){ campos.taxa = null; campos.taxa_pct = null; }
   if(!Object.keys(campos).length){ toast("Nada mudou."); return; }
+  const motivo = pedirJustificativa("Pagamento de "+fmtBRL(edit.valor)
+    + (campos.valor!==undefined ? " → "+fmtBRL(campos.valor) : "")
+    + " ("+(ROTULO_FORMA[edit.forma_enum]||edit.forma_enum||"")+")");
+  if(motivo === null) return;
 
   if(MODO==="nuvem"){
     const ok = await naNuvem(async ()=>{
-      await DB.escreverTolerante("PATCH","pagamentos?id=eq."+edit.id, campos);
+      await corrigirNoBanco([{tabela:"pagamentos", id:edit.id, campos}], motivo);
       await DB.carregarCaixa();
     }, "correção do pagamento");
     if(!ok) return;
@@ -17792,7 +17931,8 @@ window.MD = {
   enderecoPac, ORIGENS, ROTULO_ORIGEM_PAC, pode,
   htmlFilaExclusao, exclusoesPendentes, pedirExclusao, ligarFilaExclusao,
   fmtRg, fmtCel, fmtFone, erroDoPaciente, mesesDoFluxo, mesesComLancamento,
-  buscarCep, formCorrigirCobranca, salvarCorrecaoPagamento, excluirDireto, htmlRelExclusoes, atualizarAvisoExclusao, exclusoesParaMim,
+  buscarCep, formCorrigirCobranca, salvarCorrecaoPagamento, excluirDireto,
+  pedirJustificativa, htmlCorrecoes, htmlRelExclusoes, atualizarAvisoExclusao, exclusoesParaMim,
   htmlDespTabela, htmlDespLancamentos,
   montarTip, ligarTipGraficos, mostrarTip, esconderTip,
   get grafDados(){ return grafDados; },
