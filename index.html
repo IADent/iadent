@@ -1043,6 +1043,10 @@ canvas.dit-cv{flex:1;height:64px;width:100%;display:block;min-width:0}
 .voz-onda{margin:0 14px 4px;padding:10px 12px;border-radius:var(--r);border:1px solid var(--line);
   background:var(--surface-2);transition:border-color .15s,background .15s}
 .voz-onda.fala{border-color:var(--ok);background:var(--ok-soft)}
+.pac-status{display:block;font-size:12px;margin-top:5px;color:var(--ink-3);line-height:1.4}
+.pac-status.ok{color:var(--ok)}
+.pac-status.erro{color:var(--warn)}
+.dit-pac{display:block;font-size:12.5px;color:var(--ink-2);font-weight:500;margin-top:2px}
 .dit-conta{font-family:var(--f-mono);font-size:14px;font-weight:600;min-width:92px;text-align:right}
 .dit-estado{display:flex;align-items:center;gap:8px;margin-top:9px;font-size:12.5px;
   color:var(--ink-2);flex-wrap:wrap}
@@ -1426,7 +1430,7 @@ html[data-toque="sim"] .item:hover{border-color:var(--line)}
           </button>
           <div class="txt">
             <b id="voiceState">Toque e fale o atendimento</b>
-            <small id="voiceHelp">Paciente, procedimento, dente, complexidade e materiais — o Charles confere o que faltar.</small>
+            <small id="voiceHelp">Procedimento, dente, complexidade e materiais — o Charles confere o que faltar.</small>
           </div>
         </div>
         <!-- v94: a onda aparece enquanto o microfone está aberto — no ditado
@@ -1460,7 +1464,7 @@ html[data-toque="sim"] .item:hover{border-color:var(--line)}
 
           <div class="field">
             <label for="inFala">Rascunho — edite antes de interpretar</label>
-            <textarea id="inFala" class="rasc" placeholder="Fale ou digite: implante unitário no 36 do Roberto Lima, complexidade alta, 1 implante cone morse e 2 tubetes de articaína"></textarea>
+            <textarea id="inFala" class="rasc" placeholder="Fale ou digite: implante unitário no 36, complexidade alta, 1 implante cone morse e 2 tubetes de articaína"></textarea>
           </div>
           <div class="row">
             <button class="btn primary" id="interpretarBtn" style="flex:1">Interpretar rascunho</button>
@@ -1488,7 +1492,7 @@ html[data-toque="sim"] .item:hover{border-color:var(--line)}
               <div class="stage" id="comandos" style="margin-top:8px">
                 <b>Comandos por voz:</b> “pode parar” encerra o ditado (ou 10 s em silêncio) ·
                 “ler ficha” confere tudo em voz alta · “o que falta” lista as pendências ·
-                “corrigir procedimento” (ou paciente, dente, complexidade) reabre o campo ·
+                “corrigir procedimento” (ou dente, complexidade) reabre o campo · o paciente se escolhe na tela ·
                 “confirmar” registra · “cancelar” encerra a conferência.
               </div>
             </div>
@@ -1503,7 +1507,7 @@ html[data-toque="sim"] .item:hover{border-color:var(--line)}
       </div>
 
       <div class="sec-h"><h2>Ficha do atendimento</h2>
-        <span class="hint" id="fichaHint">preencha por voz ou digitando</span>
+        <span class="hint" id="fichaHint">paciente pela lista · procedimento por voz ou digitando</span>
         <button class="btn primary" id="abrirDitadoBtn" style="margin-left:auto;
           display:inline-flex;align-items:center;gap:7px;padding:9px 14px">
           <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor"
@@ -1512,9 +1516,10 @@ html[data-toque="sim"] .item:hover{border-color:var(--line)}
           Ditar</button></div>
       <div class="card">
         <div style="display:flex;flex-direction:column;gap:12px">
-          <div class="field" id="f-paciente"><label for="inPaciente">Paciente</label>
-            <input id="inPaciente" list="pacList" placeholder="Nome do paciente" autocomplete="off">
-            <datalist id="pacList"></datalist></div>
+          <div class="field" id="f-paciente"><label for="inPaciente">Paciente cadastrado</label>
+            <input id="inPaciente" list="pacList" placeholder="Digite e escolha da lista" autocomplete="off">
+            <datalist id="pacList"></datalist>
+            <small class="pac-status" id="pacStatus">Só pacientes já cadastrados. Paciente novo se cadastra na aba Pacientes.</small></div>
           <div class="field" id="f-proc"><label for="inProc">Procedimento</label>
             <input id="inProc" list="procList" placeholder="Ex.: instalação de implante unitário" autocomplete="off">
             <datalist id="procList"></datalist></div>
@@ -1695,7 +1700,7 @@ html[data-toque="sim"] .item:hover{border-color:var(--line)}
     <div class="inner">
       <button class="tab" data-scr="hoje" aria-current="page">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><rect x="9" y="3" width="6" height="10" rx="3"></rect><path d="M5.5 11a6.5 6.5 0 0 0 13 0"></path><path d="M12 17.5V21"></path></svg>
-        Hoje</button>
+        Atendimento</button>
       <button class="tab" data-scr="pacientes">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="8" r="3.4"></circle><path d="M4.8 20a7.2 7.2 0 0 1 14.4 0"></path></svg>
         Pacientes</button>
@@ -1822,7 +1827,7 @@ html[data-toque="sim"] .item:hover{border-color:var(--line)}
 <div class="dit-fundo" id="ditFundo" hidden>
   <div class="dit-pop" role="dialog" aria-modal="true" aria-labelledby="ditTitulo">
     <div class="dit-topo">
-      <b id="ditTitulo">Ditar o atendimento</b>
+      <div><b id="ditTitulo">Ditar o atendimento</b><span class="dit-pac" id="ditPac"></span></div>
       <button class="dit-fechar" id="ditFechar" aria-label="Fechar">×</button>
     </div>
 
@@ -2038,7 +2043,7 @@ function enderecoPac(p){
 const UFS_PAC = ["AC","AL","AP","AM","BA","CE","DF","ES","GO","MA","MT","MS","MG",
   "PA","PB","PR","PE","PI","RJ","RN","RS","RO","RR","SC","SP","SE","TO"];
 
-const VERSAO = "v94 · 02/12/2026";
+const VERSAO = "v95 · 02/12/2026";
 
 const BACKEND = {
   url: "https://oqncwkwduiniiubklhwk.supabase.co",
@@ -4052,6 +4057,13 @@ async function vfxDitado(){
    rápido / gravar consulta, rascunho, ajustes. Nenhum sistema paralelo. */
 function abrirDitado(){
   if(!pode("atender")){ toast("Seu perfil não registra atendimento."); return; }
+  if(!pacCadastrado(ficha.paciente)){
+    toast("Escolha o paciente na lista antes de ditar.");
+    $("#f-paciente").classList.add("missing");
+    const i=$("#inPaciente"); if(i){ i.focus(); i.scrollIntoView({behavior:"smooth", block:"center"}); }
+    return;
+  }
+  pacStatusAtualizar();
   const destino = $("#ditCorpo"), painel = $("#vozAntiga");
   if(destino && painel && painel.parentElement !== destino){
     destino.appendChild(painel);
@@ -4067,7 +4079,7 @@ function fecharDitado(){
     agParar();
   }
   if(modo !== "off"){ pararEscuta(); setVoice("idle","Toque e fale o atendimento",
-    "Paciente, procedimento, dente, complexidade e materiais."); }
+    "Procedimento, dente, complexidade e materiais."); }
   const f = $("#ditFundo"); if(f) f.hidden = true;
 }
 
@@ -4100,7 +4112,11 @@ function ligarDitado(){
 }
 
 function renderFicha(){
-  $("#inPaciente").value=ficha.paciente; $("#inProc").value=ficha.proc;
+  { const ip=$("#inPaciente");
+    /* não apaga a busca que está sendo digitada */
+    if(ficha.paciente || document.activeElement!==ip) ip.value=ficha.paciente; }
+  pacStatusAtualizar();
+  $("#inProc").value=ficha.proc;
   $("#inRegiao").value=ficha.regiao; $("#inDur").value=ficha.dur;
   aplicarEscopo();
   /* a oferta de kit faz parte do desenho da ficha: se ela só fosse
@@ -4161,9 +4177,56 @@ $("#segCplx").addEventListener("click", ev=>{
   const b=ev.target.closest(".seg"); if(!b) return;
   ficha.cplx=b.dataset.v; ficha.faltando=ficha.faltando.filter(f=>f!=="cplx"); renderFicha();
 });
-["inPaciente","inProc","inRegiao","inDur"].forEach(id=>{
+/* v95 — paciente só da lista de cadastrados. O campo é busca: o que se
+   digita só vira paciente da ficha quando bate com um cadastro. Voz nunca
+   escolhe paciente; cadastro novo é na aba Pacientes, por escrito. */
+function pacCadastrado(txt){
+  const n = norm(String(txt||"").trim());
+  if(!n) return null;
+  return S.pacientes.find(p=>norm(p.nome)===n) || null;
+}
+function pacStatusAtualizar(){
+  const el = $("#pacStatus"), ip = $("#inPaciente"); if(!el || !ip) return;
+  const digitado = ip.value.trim();
+  const p = pacCadastrado(ficha.paciente);
+  el.classList.remove("ok","erro");
+  if(p){ el.classList.add("ok"); el.textContent = "✓ Paciente cadastrado"; }
+  else if(digitado){
+    el.classList.add("erro");
+    el.innerHTML = "Escolha um nome da lista. “"+esc(digitado)+"” não está no cadastro"
+      + (pode("cadastro") ? ' — <a href="#" id="pacCadastrarLnk">cadastrar na aba Pacientes</a>.' : " — peça à recepção para cadastrar.");
+    const l = $("#pacCadastrarLnk");
+    if(l) l.addEventListener("click", ev=>{ ev.preventDefault();
+      document.querySelector(".tab[data-scr='pacientes']").click();
+      setTimeout(()=>{ editarPaciente(null);
+        setTimeout(()=>{ const n=$("#edNome"); if(n){ n.value = digitado; n.focus(); } }, 80); }, 120);
+    });
+  }
+  else el.textContent = "Só pacientes já cadastrados. Paciente novo se cadastra na aba Pacientes.";
+  const dp = $("#ditPac"); if(dp) dp.textContent = p ? "Paciente: "+p.nome : "";
+}
+(function(){
+  const ip = document.getElementById("inPaciente");
+  const escolher = final => {
+    let p = pacCadastrado(ip.value);
+    /* ao sair do campo, um único cadastro contendo o que foi digitado vale */
+    if(!p && final && ip.value.trim().length >= 3){
+      const q = norm(ip.value.trim());
+      const cands = S.pacientes.filter(x=>norm(x.nome).includes(q));
+      if(cands.length === 1){ p = cands[0]; ip.value = p.nome; }
+    }
+    ficha.paciente = p ? p.nome : "";
+    if(p) ficha.faltando = ficha.faltando.filter(f=>f!=="paciente");
+    $("#f-paciente").classList.toggle("missing", !p && (final || ficha.faltando.includes("paciente")));
+    pacStatusAtualizar();
+  };
+  ip.addEventListener("input", ()=>escolher(false));
+  ip.addEventListener("change", ()=>escolher(true));
+  ip.addEventListener("blur", ()=>escolher(true));
+})();
+["inProc","inRegiao","inDur"].forEach(id=>{
   document.getElementById(id).addEventListener("input", e=>{
-    const map={inPaciente:"paciente",inProc:"proc",inRegiao:"regiao",inDur:"dur"};
+    const map={inProc:"proc",inRegiao:"regiao",inDur:"dur"};
     const k=map[id];
     ficha[k] = k==="dur" ? (+e.target.value||0) : e.target.value;
     if(e.target.value) ficha.faltando=ficha.faltando.filter(f=>f!==k);
@@ -4392,16 +4455,8 @@ function interpretar(texto){
   const t=" "+norm(texto).replace(/\s+/g," ")+" ";
   const f=fichaVazia();
 
-  // paciente: tenta o nome dito e casa com a lista de cadastrados
-  let m=t.match(/(?:paciente|atendimento (?:da|do|de)|consulta (?:da|do|de)|da paciente|do paciente)\s+([a-zà-ÿ]+(?:\s+[a-zà-ÿ]+){0,2})/);
-  let bruto = m ? m[1] : "";
-  if(bruto) bruto = bruto.replace(/\b(fiz|foi|com|hoje|de|da|do|em|no|na|usei|gastei|complexidade)\b.*$/,"").trim();
-  let achado = bruto ? acharPaciente(bruto) : null;
-  if(!achado){  // o nome pode ter sido dito sem introdução — varre a frase
-    S.pacientes.forEach(p=>{ if(!achado && similaridade(t, p.nome)>0.28 && t.includes(norm(p.nome).split(" ")[0])) achado={paciente:p,score:1}; });
-  }
-  if(achado) f.paciente = achado.paciente.nome;
-  else if(bruto) f.paciente = bruto.replace(/\b\w/g,c=>c.toUpperCase());
+  /* v95: a voz não escolhe paciente — ele vem da lista, por escrito.
+     Nome dito no ditado é ignorado aqui. */
 
   const cabeca = t.split(/\b(?:usei|gastei|utilizei|usamos|consumi|foram utilizados)\b/)[0] || t;
   let procDef=null;
@@ -4423,7 +4478,7 @@ function interpretar(texto){
   f.esc = procDef ? (procDef.esc||"dente") : null;
   const fixo = f.esc && ESCOPOS[f.esc] && ESCOPOS[f.esc].fixo;
   if(fixo) f.regiao = fixo;
-  ["paciente","proc","regiao","cplx"].forEach(k=>{
+  ["proc","regiao","cplx"].forEach(k=>{
     if(!f[k] && !(k==="regiao" && fixo)) f.faltando.push(k); });
   return f;
 }
@@ -4497,7 +4552,7 @@ function renderAgente(){
       </div>
       <div class="stage" style="margin-top:6px">${VOZAG.modo==="consulta"
         ? "Gravando a consulta. O agente vai separar a sua voz da do paciente."
-        : "Fale o atendimento: paciente, procedimento, dente, complexidade e materiais."}
+        : "Fale o atendimento: procedimento, dente, complexidade e materiais."}
         Para em ${agFmt(teto)} sozinho.</div>`;
     $("#agParar").addEventListener("click", ()=>agParar());
     return;
@@ -4665,7 +4720,6 @@ function agHtmlResultado(r){
       ${r.avisos.map(a=>"• "+a).join("<br>")}</div>` : ""}
 
     <div class="ag-campos">
-      ${campo("Paciente", f.paciente, "paciente")}
       ${campo("Procedimento", f.proc, "proc")}
       ${campo("Dente(s)", (f.dentes||[]).join(", "), "dentes")}
       ${campo("Complexidade", f.cplx, "cplx")}
@@ -4719,7 +4773,7 @@ function agLigarResultado(){
    de sempre antes de virar atendimento. */
 function agAplicar(){
   const f = VOZAG.resultado.ficha||{};
-  if(f.paciente) ficha.paciente = f.paciente;
+  /* v95: paciente é o escolhido na ficha; o agente não o troca */
   if(f.proc) ficha.proc = f.proc;
   if(f.cplx) ficha.cplx = f.cplx;
   if(f.dur) ficha.dur = f.dur;
@@ -4920,7 +4974,6 @@ function esconderDialogo(){ $("#dialogo").hidden=true; $("#dialogoAcoes").innerH
 
 /* ===================== assistente de conferência =====================*/
 const CAMPOS=[
-  {k:"paciente", label:"o paciente",   pergunta:"Qual é o nome do paciente?"},
   {k:"proc",     label:"o procedimento",pergunta:"Qual procedimento foi realizado?"},
   {k:"regiao",   label:"o dente ou região", pergunta:"Em qual dente ou região?"},
   {k:"cplx",     label:"a complexidade", pergunta:"A complexidade foi baixa, média ou alta?"}
@@ -4953,6 +5006,15 @@ function pararAssistente(){
 
 async function conferir(){
   assist.ativo=true;
+  /* paciente não se pergunta por voz: escolhe-se na lista */
+  if(!pacCadastrado(ficha.paciente)){
+    const aviso = "Falta escolher o paciente. É pela lista, na ficha.";
+    mostrarDialogo(aviso, [{rotulo:"Escolher paciente", acao:()=>{ pararAssistente();
+      fecharDitado(); const i=$("#inPaciente"); if(i){ i.focus(); i.scrollIntoView({block:"center"}); } }}]);
+    await falar(aviso);
+    assist.ativo=false;
+    return;
+  }
   const falta=pendentes();
   if(falta.length){
     assist.campo=falta[0]; assist.etapa="campo";
@@ -5016,19 +5078,20 @@ async function processarResposta(texto){
     escutarResposta(); return;
   }
   if(/\b(corrigir|corrige|mudar|trocar|alterar)\b/.test(t)){
-    const alvo = /paciente/.test(t) ? "paciente" : /procedimento/.test(t) ? "proc" :
+    if(/paciente/.test(t)){ await falar("O paciente se troca na tela, pela lista."); escutarResposta(); return; }
+    const alvo = /procedimento/.test(t) ? "proc" :
                  /dente|regiao|região/.test(t) ? "regiao" : /complexidade/.test(t) ? "cplx" : null;
     if(alvo){ ficha[alvo]= alvo==="cplx" ? "" : ""; renderFicha();
       assist.campo=CAMPOS.find(c=>c.k===alvo); assist.etapa="campo"; assist.insistencias=0;
       await falar(assist.campo.pergunta); escutarResposta(); return; }
-    await falar("Corrigir o quê? Paciente, procedimento, dente ou complexidade?"); escutarResposta(); return;
+    await falar("Corrigir o quê? Procedimento, dente ou complexidade?"); escutarResposta(); return;
   }
   if(assist.etapa==="materiais"){
     if(/\b(sim|confirmo|confirmar|pode|isso|correto|certo|registra|registrar|ok)\b/.test(t)){
       pararAssistente(); $("#saveAtend").click(); return;
     }
     if(/\b(nao|não|errado|corrig)\b/.test(t)){
-      await falar("Certo. O que precisa corrigir? Diga corrigir paciente, procedimento, dente ou complexidade.");
+      await falar("Certo. O que precisa corrigir? Diga corrigir procedimento, dente ou complexidade.");
       escutarResposta(); return;
     }
     await falar("Não entendi. Diga sim para registrar, ou corrigir e o campo."); escutarResposta(); return;
@@ -5184,7 +5247,7 @@ function criarRec(){
     if(!desligando && modo!=="off"){ try{ recStart(r); }catch(e){} return; }
     desligando=false;
     if(modo==="off"){ vfxFechar("ditado");
-      setVoice("idle","Toque e fale o atendimento","Paciente, procedimento, dente, complexidade e materiais."); }
+      setVoice("idle","Toque e fale o atendimento","Procedimento, dente, complexidade e materiais."); }
   };
   return r;
 }
@@ -5287,7 +5350,7 @@ $("#micBtn").addEventListener("click", async ()=>{
 $("#wakeChk").addEventListener("change", async e=>{
   if(e.target.checked){ if(await iniciar("wake"))
     setVoice("wake","Em escuta","Diga “hei Charles” para começar a anotar. O microfone fica aberto enquanto esta aba estiver visível."); }
-  else { pararEscuta(); setVoice("idle","Toque e fale o atendimento","Paciente, procedimento, dente, complexidade e materiais."); }
+  else { pararEscuta(); setVoice("idle","Toque e fale o atendimento","Procedimento, dente, complexidade e materiais."); }
 });
 document.addEventListener("visibilitychange", ()=>{
   if(document.hidden && modo!=="off"){ pararEscuta(); $("#wakeChk").checked=false; if(TTS) TTS.cancel(); }
@@ -5297,8 +5360,10 @@ document.addEventListener("visibilitychange", ()=>{
 function interpretarDigitado(){
   const txt=$("#inFala").value.trim();
   if(!txt){ $("#inFala").focus(); toast("O rascunho está vazio."); return; }
-  const editId=ficha.editId;
+  const editId=ficha.editId, pac=pacCadastrado(ficha.paciente);
   ficha=interpretar(txt); if(editId) ficha.editId=editId;
+  ficha.paciente = pac ? pac.nome : "";
+  if(!pac) ficha.faltando.unshift("paciente");
   renderFicha();
   setVoice(modo==="wake"?"wake":"idle","Ficha preenchida","Confira os campos destacados em âmbar.");
   conferirLotes();
@@ -7833,7 +7898,8 @@ $("#saveAtend").addEventListener("click", async ()=>{
      o que for gravado aqui é o que já estava lá. */
   if(!pode("atender") && !pode("lancaMaterial")){
     toast("Seu perfil não registra atendimento clínico."); return; }
-  if(!ficha.paciente.trim()){ toast("Informe o paciente."); $("#inPaciente").focus(); return; }
+  if(!pacCadastrado(ficha.paciente)){ ficha.paciente="";
+    toast("Escolha o paciente na lista de cadastrados."); $("#inPaciente").focus(); return; }
   if(!ficha.proc.trim()){ toast("Informe o procedimento."); $("#inProc").focus(); return; }
   if(!ficha.cplx){ toast("Selecione a complexidade."); return; }
 
@@ -8069,7 +8135,7 @@ function novaConsulta(pacId){
     const alvo = p ? $("#inProc") : $("#inPaciente");
     if(alvo){ alvo.focus(); alvo.scrollIntoView({behavior:"smooth", block:"center"}); }
   }, 120);
-  toast(p ? "Nova consulta de "+p.nome+" — informe o procedimento." : "Nova consulta — informe o paciente.");
+  toast(p ? "Nova consulta de "+p.nome+" — informe o procedimento." : "Nova consulta — escolha o paciente na lista.");
 }
 function idadeDe(iso){
   if(!iso) return "";
@@ -18373,7 +18439,7 @@ window.MD = {
   buscarCep, formCorrigirCobranca, salvarCorrecaoPagamento, excluirDireto,
   pedirJustificativa, htmlCorrecoes, htmlRelExclusoes, atualizarAvisoExclusao, exclusoesParaMim,
   htmlDespTabela, htmlDespLancamentos,
-  VFX, vfxAbrir, vfxFechar, abrirDitado, fecharDitado,
+  VFX, vfxAbrir, vfxFechar, abrirDitado, fecharDitado, pacCadastrado,
   interpretar,
   ligarDitado, get fichaAtual(){ return ficha; }, set fichaAtual(v){ ficha = v; },
   montarTip, ligarTipGraficos, mostrarTip, esconderTip,
