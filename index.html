@@ -1913,6 +1913,28 @@ const PERFIS = {
        caixa inteiro — e mesmo assim ele TEM tabela própria, porque
        atende. Quem decide isso é ATENDE/COM_TABELA, abaixo. */
     precos:true, precoTodos:true, soMinhas:false},
+  /* FINANCEIRO-PROPRIETÁRIO (v104): "atualizar perfil da Thais como
+     financeiro proprietario, com permissao geral".
+     Mesmo molde do dentista-proprietário, do outro lado da clínica: tudo
+     do administrador (aprova usuários, aprova exclusões dos outros, vê e
+     mexe em tudo do caixa, estoque, agenda, parceiros), mais o financeiro.
+     NÃO atende: não entra na lista de dentistas, não registra
+     procedimento nem escreve prontuário — isso é ato do dentista.
+     Lê a parte clínica da ficha, como o administrador.
+     Exclusão DIRETA (sem segunda aprovação) continua só do
+     dentista-proprietário: quem lança o dinheiro não apaga o dinheiro
+     sozinha. Ela pede, e outra pessoa aprova.
+     No banco: tem_perfil() responde que este perfil satisfaz
+     'administrador' e 'financeiro'. */
+  FinanceiroProprietario:{rotulo:"Financeiro-proprietário",
+    desc:"Administra a clínica e o financeiro — acesso total, sem atender",
+    telas:["pacientes","estoque","agenda","financeiro","parceiros"],
+    lancaMaterial:false, atender:false, prontuario:false, verClinico:true, estoque:true, agenda:true, financeiro:true, cadastro:true, editaCadastro:true, admin:true,
+    custo:true,
+    parceiros:true, parceirosEdita:true,
+    valores:true, lancaLote:true, caixa:true, projecao:true, relatorios:true,
+    lancaPagamento:true, lancaCobranca:true, despesas:true, contas:true,
+    precos:true, precoTodos:true, soMinhas:false},
   Secretaria:{rotulo:"Secretária", desc:"Cadastro, contato e agenda",
     /* a secretária entra em Parceiros por pedido do cliente, e com
        razão: é ela quem liga para o laboratório, marca a tomografia e
@@ -2053,7 +2075,7 @@ function enderecoPac(p){
 const UFS_PAC = ["AC","AL","AP","AM","BA","CE","DF","ES","GO","MA","MT","MS","MG",
   "PA","PB","PR","PE","PI","RJ","RN","RS","RO","RR","SC","SP","SE","TO"];
 
-const VERSAO = "v103 · 10/12/2026";
+const VERSAO = "v104 · 10/12/2026";
 
 const BACKEND = {
   url: "https://oqncwkwduiniiubklhwk.supabase.co",
@@ -2064,6 +2086,7 @@ let nuvemTestada = false;
 
 const PERFIL_DB2APP = {administrador:"Administrador", dentista:"Dentista",
   dentista_proprietario:"DentistaProprietario",
+  financeiro_proprietario:"FinanceiroProprietario",
   secretaria:"Secretaria", financeiro:"Financeiro", estoque:"Estoque",
   assistente:"Assistente"};
 const PERFIL_APP2DB = Object.fromEntries(Object.entries(PERFIL_DB2APP).map(([a,b])=>[b,a]));
@@ -15142,7 +15165,7 @@ function ligarContas(){
    clínica: fica FORA do caixa e do fluxo da clínica e entra só no fluxo do
    dentista ("na clínica" + "fora, PJ"). Não se apaga: cancela com motivo. */
 const servExtPode = () => !!usuario &&
-  ["DentistaProprietario","Administrador","Dentista"].includes(usuario.perfil);
+  ["DentistaProprietario","Administrador","FinanceiroProprietario","Dentista"].includes(usuario.perfil);
 const servExtMeuId = () => (MODO==="nuvem" && DB.meuId) ? DB.meuId : (usuario && usuario.id);
 let extForm = null;        // null fechado · {} novo · {id,...} editando
 let extDent = null;        // dentista em foco (admin escolhe; os outros veem o próprio)
@@ -15182,7 +15205,7 @@ function servExtDentistas(){
     const u = usuarios.find(x=>x.id===s.dentista_id); m.set(s.dentista_id, u?u.nome:"—"); } });
   return [...m.entries()];
 }
-const servExtAdmin = () => !!usuario && ["Administrador","DentistaProprietario"].includes(usuario.perfil);
+const servExtAdmin = () => !!usuario && ["Administrador","DentistaProprietario","FinanceiroProprietario"].includes(usuario.perfil);
 
 /* Fluxo do dentista, mês a mês. "Na clínica" = parcelas recebidas/previstas
    das cobranças atribuídas a ele (vw_caixa_analitico, líquido de taxa).
