@@ -2034,7 +2034,8 @@ const pode = k => !!(usuario && PERFIS[usuario.perfil][k]);
    não cabe na lista vai no detalhe ao lado — e é lá que mora o que importa na
    indicação: QUEM indicou. */
 const ORIGENS = [["instagram","Instagram"],["google","Google"],
-  ["indicacao","Indicação"],["facebook","Facebook"],["site","Site da clínica"],
+  ["indicacao","Indicação"],["facebook","Facebook"],["linkedin","LinkedIn"],
+  ["tiktok","TikTok"],["youtube","YouTube"],["site","Site da clínica"],
   ["fachada","Passou em frente / fachada"],["convenio","Convênio"],
   ["whatsapp","WhatsApp"],["outro","Outro"]];
 const ROTULO_ORIGEM_PAC = Object.fromEntries(ORIGENS);   /* nome do paciente, não confundir com ROTULO_ORIGEM do preço da cobrança */
@@ -2052,7 +2053,7 @@ function enderecoPac(p){
 const UFS_PAC = ["AC","AL","AP","AM","BA","CE","DF","ES","GO","MA","MT","MS","MG",
   "PA","PB","PR","PE","PI","RJ","RN","RS","RO","RR","SC","SP","SE","TO"];
 
-const VERSAO = "v102 · 10/12/2026";
+const VERSAO = "v103 · 10/12/2026";
 
 const BACKEND = {
   url: "https://oqncwkwduiniiubklhwk.supabase.co",
@@ -2156,7 +2157,8 @@ const DB = {
   COLUNAS_OPCIONAIS: new Set(["maquininha_id","nota_fiscal","nota_numero",
                               "nota_emitida_em","atualizado_em",
                               "bandeira","nsu","adquirente","observacao",
-                              "conta_id","plano_descricao","pedido_id","rg"]),
+                              "conta_id","plano_descricao","pedido_id","rg",
+                              "nao_fechou_motivo","nao_fechou_detalhe","nao_fechou_em"]),
   async inserirTolerante(tabela, corpo, prefer){
     return await DB.escreverTolerante("POST", tabela, corpo, prefer);
   },
@@ -2325,14 +2327,21 @@ const DB = {
       DB.rest("GET","procedimento_kit?select=procedimento_id,material_id,quantidade,dentista_id")
         .catch(()=>DB.rest("GET","procedimento_kit?select=procedimento_id,material_id,quantidade")),
       DB.rest("GET","estoque?select=material_id,saldo"),
+      /* v103: criado_em e o motivo de não fechar alimentam o painel de
+         pacientes. Três degraus: quem ainda não tem as colunas novas cai
+         na leitura antiga, e não numa ficha vazia. */
       DB.rest("GET","pacientes?select=id,nome,nascimento,sexo,cpf,telefone,email,observacao,"+
         "cep,logradouro,numero,complemento,bairro,cidade,uf,origem,origem_detalhe,rg,"+
+        "criado_em,nao_fechou_motivo,nao_fechou_detalhe,nao_fechou_em,"+
         "pacientes_clinico(observacao)&order=nome")
+        .catch(()=>DB.rest("GET","pacientes?select=id,nome,nascimento,sexo,cpf,telefone,email,observacao,"+
+          "cep,logradouro,numero,complemento,bairro,cidade,uf,origem,origem_detalhe,rg,"+
+          "pacientes_clinico(observacao)&order=nome"))
         .catch(()=>DB.rest("GET","pacientes?select=id,nome,nascimento,sexo,cpf,telefone,email,"+
           "pacientes_clinico(observacao)&order=nome")),
       DB.rest("GET","vw_consentimento_vigente?select=paciente_id,grava_consulta,texto_versao,concedido_em")
         .catch(()=>[]),
-      DB.rest("GET","atendimentos?select=id,paciente_id,procedimento,regiao,complexidade,duracao_min,realizado_em,"+
+      DB.rest("GET","atendimentos?select=id,paciente_id,dentista_id,procedimento,regiao,complexidade,duracao_min,realizado_em,"+
         "atendimento_notas(nota),atendimento_materiais(material_id,quantidade)&order=realizado_em.desc")
     ]);
     DB.mapearMateriais(mats);
@@ -2352,7 +2361,10 @@ const DB = {
         obs:(cl&&cl.observacao)||"", obsGeral:p.observacao||"",
         cep:p.cep||"", log:p.logradouro||"", num:p.numero||"", comp:p.complemento||"",
         bairro:p.bairro||"", cidade:p.cidade||"", uf:p.uf||"",
-        origem:p.origem||"", origemDet:p.origem_detalhe||""};
+        origem:p.origem||"", origemDet:p.origem_detalhe||"",
+        criado:String(p.criado_em||"").slice(0,10),
+        nfMot:p.nao_fechou_motivo||"", nfDet:p.nao_fechou_detalhe||"",
+        nfEm:p.nao_fechou_em||""};
     });
     /* consentimento de gravação: a tela precisa dele ANTES de o dentista
        apertar "gravar a consulta". Mapeado DEPOIS dos pacientes, senão
@@ -2364,6 +2376,7 @@ const DB = {
       const nota = Array.isArray(a.atendimento_notas)?a.atendimento_notas[0]:a.atendimento_notas;
       return {id:curto, pac:UID.pacRev[a.paciente_id]||"", data:(a.realizado_em||"").slice(0,10),
         proc:a.procedimento, regiao:a.regiao||"—", cplx:CPLX_DB2APP[a.complexidade]||"Média",
+        dent:a.dentista_id||"",
         dur:a.duracao_min,
         mats:(a.atendimento_materiais||[]).map(m=>({id:UID.matRev[m.material_id], q:Number(m.quantidade)}))
              .filter(m=>m.id!==undefined),
@@ -2460,7 +2473,10 @@ const DB = {
       numero:(p.num||"").trim()||null, complemento:(p.comp||"").trim()||null,
       bairro:(p.bairro||"").trim()||null, cidade:(p.cidade||"").trim()||null,
       uf:(p.uf||"").trim()||null,
-      origem:p.origem||null, origem_detalhe:(p.origemDet||"").trim()||null};
+      origem:p.origem||null, origem_detalhe:(p.origemDet||"").trim()||null,
+      nao_fechou_motivo:p.nfMot||null,
+      nao_fechou_detalhe:p.nfMot ? ((p.nfDet||"").trim().slice(0,300)||null) : null,
+      nao_fechou_em:p.nfMot ? (p.nfEm||new Date().toISOString()) : null};
     if(UID.pac[p.id]){
       /* return=representation e CONFERIR o retorno: quando a RLS recusa
          um UPDATE, o PostgREST responde 200 com zero linhas — sem erro
@@ -8235,6 +8251,8 @@ function abrirPaciente(id){
           <div><dt>Como chegou</dt><dd>${p.origem
             ? ROTULO_ORIGEM_PAC[p.origem]+(p.origemDet?' <small style="color:var(--ink-3)">· '+esc(p.origemDet)+'</small>':"")
             : vazio}</dd></div>
+          ${p.nfMot?`<div><dt>Não fechou</dt><dd>${ROTULO_MOTIVO_NF[p.nfMot]||p.nfMot}${p.nfDet
+            ?' <small style="color:var(--ink-3)">· '+esc(p.nfDet)+'</small>':""}</dd></div>`:""}
         </dl>
         ${pend?`<div class="pend">${pend} campo(s) em branco — ${editaCad?"complete pelo botão abaixo.":"peça à secretária para completar."}</div>`:""}
         ${editaCad?`<div class="rowbtns"><button class="minibtn" id="editPac">Editar cadastro</button></div>`:""}
@@ -8406,6 +8424,19 @@ function editarPaciente(id){
       <div class="hint" style="margin-top:-4px">Na indicação, escreva <b>quem</b> indicou:
         é o que depois mostra de quem vem o paciente.</div>
 
+      <div class="eyebrow" style="margin-top:4px">Fez avaliação e não fechou?</div>
+      <div class="grid2">
+        <div class="field"><label for="edNfMot">Motivo</label>
+          <select id="edNfMot"><option value="">— fechou / ainda não se aplica —</option>
+            ${MOTIVOS_NF.map(([v2,r])=>`<option value="${v2}" ${p.nfMot===v2?"selected":""}>${r}</option>`).join("")}
+          </select></div>
+        <div class="field"><label for="edNfDet">Detalhe</label>
+          <input id="edNfDet" maxlength="300" value="${esc(p.nfDet||"")}"
+            placeholder="o que o paciente disse"></div>
+      </div>
+      <div class="hint" style="margin-top:-4px">Alimenta o gráfico <b>Por que não fecharam</b>
+        no Painel › Pacientes.</div>
+
       <div class="field"><label for="edObsGeral">Observação do cadastro</label>
         <input id="edObsGeral" value="${esc(p.obsGeral)}"
           placeholder="só avaliação · veio por indicação · prefere a tarde">
@@ -8483,6 +8514,9 @@ function editarPaciente(id){
     p.bairro=$("#edBairro").value.trim(); p.cidade=$("#edCidade").value.trim();
     p.uf=$("#edUf").value;
     p.origem=$("#edOrigem").value; p.origemDet=$("#edOrigemDet").value.trim();
+    { const nm=$("#edNfMot") ? $("#edNfMot").value : (p.nfMot||"");
+      if(nm !== (p.nfMot||"")) p.nfEm = nm ? new Date().toISOString() : "";
+      p.nfMot = nm; p.nfDet = nm && $("#edNfDet") ? $("#edNfDet").value.trim() : ""; }
     if(clinico) p.obs=$("#edObs").value.trim();
     save();
     (async ()=>{
@@ -13760,7 +13794,7 @@ function painelInicial(){
   const de  = new Date(h.getFullYear(), h.getMonth(), 1);
   const ate = new Date(h.getFullYear(), h.getMonth()+3, 0);
   return {de:ISO(de), ate:ISO(ate), dent:"", sala:"", forma:"", conta:"",
-          base:"previsao", grafico:"barras"};
+          base:"previsao", grafico:"barras", vista:"fin"};
 }
 
 function linhasPainel(){
@@ -13970,6 +14004,21 @@ function montarTip(chave){
   const d = grafDados[chave]; if(!d) return null;
   const box = document.createElement("div");
   const h = document.createElement("h4"); h.textContent = d.titulo; box.appendChild(h);
+
+  if(d.tipo === "cont"){
+    (d.linhas||[]).forEach(x=>linhaTip(box, x[0], x[1], x[2]));
+    if(d.nomes && d.nomes.length){
+      box.appendChild(document.createElement("hr"));
+      tituloTip(box, d.nomesTit || "pacientes");
+      const p = document.createElement("div"); p.className="sub";
+      p.textContent = d.nomes.slice(0,6).join(" · ")
+        + (d.nomes.length>6 ? " · +"+(d.nomes.length-6) : "");
+      box.appendChild(p);
+    }
+    if(d.sub){ const p=document.createElement("div"); p.className="sub";
+               p.textContent=d.sub; box.appendChild(p); }
+    return box;
+  }
 
   if(d.tipo === "mes"){
     linhaTip(box, fmtBRL(d.ent), "entradas", "--g-ent");
@@ -14372,8 +14421,20 @@ function htmlDespesasDoPainel(liquidoEntrada){
       + '</tbody></table></div>' : "");
 }
 
+function htmlVistaPainel(){
+  const v = painel.vista || "fin";
+  const b = (k, r)=>'<button role="tab" data-pnvista="'+k+'" aria-selected="'+(v===k)+'">'+r+'</button>';
+  return '<nav class="aba botoes" role="tablist" aria-label="Painel" style="margin-bottom:10px">'
+    + b("fin","Financeiro") + b("pac","Pacientes") + '</nav>';
+}
+
 function htmlPainel(){
   if(!painel) painel = painelInicial();
+  if(painel.vista === "pac") return htmlVistaPainel() + htmlPainelPac();
+  return htmlVistaPainel() + htmlPainelFin();
+}
+
+function htmlPainelFin(){
   if(S.analitico === null){
     return '<div class="sec-h"><h2>Painel</h2></div>'
       + '<div class="stage">Não consegui ler a visão analítica do caixa. '
@@ -14477,6 +14538,10 @@ function htmlPainel(){
 }
 
 function ligarPainel(){
+  $$("#finPainel [data-pnvista]").forEach(b=>b.addEventListener("click", ()=>{
+    painel.vista = b.dataset.pnvista; esconderTip(); renderFinanceiro();
+  }));
+  if(painel.vista === "pac"){ ligarPainelPac(); return; }
   ligarTipGraficos($("#finPainel"));
   $$("#finPainel [data-graf]").forEach(b=>b.addEventListener("click", ()=>{
     painel.grafico = b.dataset.graf; renderFinanceiro();
@@ -14504,6 +14569,382 @@ function ligarPainel(){
         ROTULO_FORMA[x.forma]||x.forma||"", x.conta||"", x.numero+"/"+x.total,
         x.valor_bruto, x.taxa, x.valor_liquido, x.previsao_credito||"",
         x.recebido_em||"", String(x.pago_em||"").slice(0,10)]))));
+}
+
+
+/* =====================================================================
+   PAINEL › PACIENTES  (v103)
+
+   "incluir graficos para fluxo de pacientes: quantos fizeram
+    procedimentos, quantos fizeram apenas avaliação, classificação por
+    tipo de atendimento, de onde que o paciente novo veio (...) pq quem
+    fez avaliação, nao voltou? sera que foi preco, local."
+
+   O que conta como o quê — e está escrito na tela, porque número sem
+   regra vira discussão:
+     · EVENTO do paciente = atendimento registrado OU cobrança lançada.
+       A clínica cobra sem registrar atendimento (em 10/12/2026 eram 16
+       cobranças e nenhum atendimento); contar só atendimento daria zero
+       procedimento ao lado de dinheiro recebido.
+     · AVALIAÇÃO = evento cujo nome tem "avaliação" ou "consulta".
+     · FEZ PROCEDIMENTO = teve qualquer outro evento.
+     · SÓ AVALIAÇÃO = avaliou e nunca fez procedimento, OU tem motivo de
+       não fechar anotado na ficha.
+     · VOLTOU = eventos em dois dias diferentes ou mais.
+     · O período recorta pela PRIMEIRA vinda do paciente (o primeiro
+       evento). Sem evento nenhum, vale a data do cadastro — e o
+       cadastro foi digitado em massa em nov/2026, então esses caem lá.
+   ===================================================================== */
+const MOTIVOS_NF = [["preco","Preço / orçamento"],["local","Localização / distância"],
+  ["horario","Horário / agenda"],["medo","Medo / insegurança"],
+  ["outro_dentista","Fechou com outro dentista"],["pensando","Ainda decidindo"],
+  ["sem_resposta","Não respondeu / sumiu"],["saude","Questão de saúde"],["outro","Outro"]];
+const ROTULO_MOTIVO_NF = Object.fromEntries(MOTIVOS_NF);
+
+let painelPac = null;
+function painelPacInicial(){
+  const h = new Date();
+  return {de:ISO(new Date(h.getFullYear()-1, h.getMonth(), h.getDate()+1)), ate:ISO(h), dent:""};
+}
+
+const ehAvaliacao = t => /avaliac|consulta/.test(norm(t||""));
+/* "Manutenção Protocolo", "manutenção de protocolo" e "Extração 28" contam
+   juntos: tira dente, número, pontuação e preposição solta. */
+function chaveProc(t){
+  return norm(t||"").replace(/[0-9]+/g," ").replace(/[^a-z ]+/g," ")
+    .split(/\s+/).filter(w=>w && !["de","da","do","das","dos","e","em","para","pra"].includes(w))
+    .join(" ").trim();
+}
+
+function eventosPaciente(p){
+  const ev = [];
+  const dent = painelPac && painelPac.dent;
+  (S.atendimentos||[]).forEach(a=>{
+    if(a.pac !== p.id || !a.data) return;
+    if(dent && a.dent !== dent) return;
+    ev.push({data:a.data, nome:a.proc||"—", aval:ehAvaliacao(a.proc), fonte:"atd", dent:a.dent||""});
+  });
+  (S.cobrancas||[]).forEach(c=>{
+    if(c.pac !== p.id) return;
+    if(dent && c.dentista_id !== dent) return;
+    const pags = (S.pagamentos||[]).filter(x=>x.cobranca_id===c.id && x.pago_em)
+                   .map(x=>String(x.pago_em).slice(0,10)).sort();
+    const d = pags[0] || String(c.vencimento||c.emitida_em||"").slice(0,10);
+    if(!d) return;
+    const nome = c.descricao || c.plano_descricao || "Cobrança sem descrição";
+    ev.push({data:d, nome, aval:ehAvaliacao(nome), fonte:"cob", dent:c.dentista_id||""});
+  });
+  return ev.sort((a,b)=>a.data.localeCompare(b.data));
+}
+
+function jornadas(){
+  if(!painelPac) painelPac = painelPacInicial();
+  const hoje = ISO(new Date());
+  return (S.pacientes||[]).map(p=>{
+    const ev = eventosPaciente(p);
+    const temProc = ev.some(e=>!e.aval);
+    const temAval = ev.some(e=>e.aval) || !!p.nfMot;
+    const dias = new Set(ev.map(e=>e.data));
+    const primeira = ev.length ? ev[0].data : (p.criado||"");
+    const aval1 = (ev.find(e=>e.aval)||{}).data || (p.nfEm?String(p.nfEm).slice(0,10):"") || primeira;
+    const situ = temProc ? "proc" : (temAval ? "aval" : "sem");
+    const diasDesde = aval1 ? Math.round((new Date(hoje) - new Date(aval1))/86400000) : null;
+    return {p, ev, situ, voltou:dias.size>=2, primeira, aval1, diasDesde,
+            soCobranca: temProc && !ev.some(e=>e.fonte==="atd" && !e.aval),
+            semData: !ev.length};
+  }).filter(j=>{
+    if(painelPac.dent && !j.ev.length) return false;   /* filtro de dentista: só quem passou por ele */
+    const d = j.primeira;
+    if(!d) return !painelPac.de && !painelPac.ate;
+    if(painelPac.de  && d < painelPac.de)  return false;
+    if(painelPac.ate && d > painelPac.ate) return false;
+    return true;
+  });
+}
+
+/* barras horizontais de CONTAGEM, com parte destacada dentro (ex.: dos 7
+   que vieram do Instagram, 3 fecharam). Valor sempre escrito ao lado. */
+function svgContagem(itens, opt){
+  opt = opt || {};
+  if(!itens.length) return '<div class="empty">'+(opt.vazio||"Nada no período.")+'</div>';
+  const linhaH = 30, W = 420, rotW = opt.rotW || 150, valW = opt.valW || 92;
+  const H = itens.length*linhaH + 6, larg = W - rotW - valW;
+  const maior = Math.max(1, ...itens.map(x=>x.n));
+  return '<svg class="graf" viewBox="0 0 '+W+' '+H+'" role="img" aria-label="'+escX(opt.aria||"")+'">'
+    + itens.map((c,i)=>{
+      const yb = i*linhaH + 6;
+      const w  = c.n ? Math.max(3, c.n/maior*larg) : 0;
+      const wp = c.parte ? Math.max(3, c.parte/maior*larg) : 0;
+      const rot = c.rot.length>24 ? c.rot.slice(0,23)+"…" : c.rot;
+      return '<g class="marca" data-tip="'+escX(c.tip)+'" role="img" aria-label="'+escX(c.rot+" — "+c.txt)+'">'
+        + '<rect x="0" y="'+yb+'" width="'+W+'" height="'+(linhaH-2)+'" fill="transparent"/>'
+        + '<text class="rot" x="'+(rotW-8)+'" y="'+(yb+13)+'" text-anchor="end"'
+        + (c.apagado?' style="font-style:italic"':'')+'>'+escX(rot)+'</text>'
+        + (w ? '<rect x="'+rotW+'" y="'+(yb+3)+'" width="'+w+'" height="14" rx="4" fill="var('+(c.cor||"--g1")+')"'
+             + (opt.parte?' opacity=".35"':'')+'/>' : "")
+        + (wp ? '<rect x="'+rotW+'" y="'+(yb+3)+'" width="'+wp+'" height="14" rx="4" fill="var('+(c.corParte||c.cor||"--g1")+')"/>' : "")
+        + '<text class="val" x="'+(rotW+w+6)+'" y="'+(yb+14)+'">'+escX(c.txt)+'</text></g>';
+    }).join("") + '</svg>';
+}
+
+/* novos por mês, empilhado: fechou · só avaliação · sem registro */
+function svgNovosMes(js){
+  const m = {};
+  js.forEach(j=>{ const k = String(j.primeira||"").slice(0,7); if(!k) return;
+    m[k] = m[k] || {mes:k, proc:0, aval:0, sem:0, nomes:{proc:[],aval:[],sem:[]}};
+    m[k][j.situ]++; m[k].nomes[j.situ].push(j.p.nome); });
+  const dados = Object.values(m).sort((a,b)=>a.mes.localeCompare(b.mes)).slice(-12);
+  if(!dados.length) return '<div class="empty">Ninguém chegou no período.</div>';
+  const L=26, R=8, T=14, B=26, W=420, H=190, larg=W-L-R, alt=H-T-B;
+  const topo = Math.max(1, ...dados.map(d=>d.proc+d.aval+d.sem));
+  const passo = larg/dados.length, bw = Math.max(8, Math.min(28, passo*0.6));
+  const camadas = [["proc","--g-ent","fizeram procedimento"],["aval","--g-sai","só avaliação"],["sem","--g7","sem registro"]];
+  let svg = '<line class="eixo" x1="'+L+'" y1="'+(T+alt)+'" x2="'+(W-R)+'" y2="'+(T+alt)+'"/>'
+    + '<text class="rot" x="'+(L-5)+'" y="'+(T+3)+'" text-anchor="end">'+topo+'</text>';
+  dados.forEach((d,i)=>{
+    const x = L + i*passo + (passo-bw)/2; let base = T+alt;
+    const tot = d.proc+d.aval+d.sem;
+    grafDados["nm:"+d.mes] = {tipo:"cont", titulo:nomeMes(d.mes+"-01"),
+      linhas:camadas.map(([k,c,r])=>[String(d[k]), r, c]),
+      sub: tot+(tot===1?" paciente chegou":" pacientes chegaram")+" neste mês"};
+    svg += '<g class="marca" data-tip="nm:'+d.mes+'" role="img" aria-label="'+escX(nomeMes(d.mes+"-01")
+      + ": "+d.proc+" fizeram procedimento, "+d.aval+" só avaliação, "+d.sem+" sem registro")+'">'
+      + '<rect x="'+(L+i*passo)+'" y="'+T+'" width="'+passo+'" height="'+alt+'" fill="transparent"/>';
+    camadas.forEach(([k,c])=>{ if(!d[k]) return; const h = d[k]/topo*alt; base -= h;
+      svg += '<rect x="'+x+'" y="'+base+'" width="'+bw+'" height="'+Math.max(1,h-1)+'" fill="var('+c+')"/>'; });
+    svg += '<text class="val" x="'+(x+bw/2)+'" y="'+(base-4)+'" text-anchor="middle">'+tot+'</text>'
+      + '<text class="rot" x="'+(L+i*passo+passo/2)+'" y="'+(H-B+13)+'" text-anchor="middle">'
+      + escX(nomeMes(d.mes+"-01").slice(0,3))+'</text></g>';
+  });
+  return '<svg class="graf" viewBox="0 0 '+W+' '+H+'" role="img" aria-label="Pacientes novos por mês">'+svg+'</svg>'
+    + '<div class="graf-leg">'+camadas.map(([k,c,r])=>'<span><i style="background:var('+c+')"></i>'+r+'</span>').join("")+'</div>';
+}
+
+const pct = (a,b)=> b ? Math.round(a/b*100)+"%" : "—";
+const plural = (n, s, p)=> n+" "+(n===1?s:p);
+
+function htmlPainelPac(){
+  if(!painelPac) painelPac = painelPacInicial();
+  grafDados = {};
+  const js = jornadas();
+  const n = js.length;
+  const nProc = js.filter(j=>j.situ==="proc").length;
+  const nAval = js.filter(j=>j.situ==="aval").length;
+  const nSem  = js.filter(j=>j.situ==="sem").length;
+  const nVolt = js.filter(j=>j.voltou).length;
+  const nSoCob = js.filter(j=>j.soCobranca).length;
+  const avaliados = nProc + nAval;
+
+  /* dentistas que aparecem em algum evento */
+  const nomeDent = new Map((S.analitico||[]).filter(x=>x.dentista_id).map(x=>[x.dentista_id, x.dentista]));
+  (S.usuarios||[]).forEach(u=>{ if(u.id && !nomeDent.has(u.id)) nomeDent.set(u.id, u.nome); });
+  const dentsEv = new Set();
+  (S.atendimentos||[]).forEach(a=>a.dent && dentsEv.add(a.dent));
+  (S.cobrancas||[]).forEach(c=>c.dentista_id && dentsEv.add(c.dentista_id));
+
+  /* 1. funil */
+  const nomes = f => js.filter(f).map(j=>j.p.nome);
+  const funil = [
+    {rot:"Chegaram", n, f:()=>true},
+    {rot:"Passaram por avaliação", n:avaliados, f:j=>j.situ!=="sem"},
+    {rot:"Fizeram procedimento", n:nProc, f:j=>j.situ==="proc"},
+    {rot:"Voltaram outra vez", n:nVolt, f:j=>j.voltou}
+  ].map((x,i)=>{ grafDados["fu:"+i] = {tipo:"cont", titulo:x.rot,
+      linhas:[[String(x.n), i ? pct(x.n,n)+" dos que chegaram" : "pacientes", "--g1"]],
+      nomes:nomes(x.f)};
+    return {rot:x.rot, n:x.n, tip:"fu:"+i, cor:["--g7","--g-sai","--g-ent","--g1"][i],
+            txt:x.n+(i?" · "+pct(x.n,n):"")}; });
+
+  /* 2. origem, com quantos fecharam */
+  const porOri = {};
+  js.forEach(j=>{ const k = j.p.origem || "";
+    porOri[k] = porOri[k] || {n:0, proc:0, nomes:[], det:{}};
+    const g = porOri[k]; g.n++; if(j.situ==="proc") g.proc++; g.nomes.push(j.p.nome);
+    if(j.p.origemDet){ const d=j.p.origemDet.trim(); g.det[d]=(g.det[d]||0)+1; } });
+  const origens = Object.entries(porOri).sort((a,b)=>(a[0]===""?1:0)-(b[0]===""?1:0) || b[1].n-a[1].n)
+    .map(([k,g],i)=>{
+      const rot = k ? (ROTULO_ORIGEM_PAC[k]||k) : "Não informado";
+      const dets = Object.entries(g.det).sort((a,b)=>b[1]-a[1]);
+      grafDados["or:"+i] = {tipo:"cont", titulo:rot, linhas:[
+          [String(g.n), "chegaram", "--g7"],[String(g.proc), "fizeram procedimento", "--g-ent"],
+          [pct(g.proc,g.n), "conversão"]],
+        nomes: dets.length ? dets.map(([d,q])=>d+(q>1?" ("+q+")":"")) : g.nomes,
+        nomesTit: dets.length ? (k==="indicacao"?"quem indicou":"detalhe") : "pacientes"};
+      return {rot, n:g.n, parte:g.proc, tip:"or:"+i, apagado:!k,
+              cor:k?"--g1":"--g7", corParte:"--g-ent",
+              txt:g.n+" · "+g.proc+" fech. ("+pct(g.proc,g.n)+")"};
+    });
+  const semOrigem = (porOri[""]||{n:0}).n;
+
+  /* 3. tipo de atendimento — cada evento conta uma vez */
+  const porTipo = {};
+  js.forEach(j=>j.ev.forEach(e=>{ const k = chaveProc(e.nome) || "—";
+    porTipo[k] = porTipo[k] || {rot:e.nome, n:0, pacs:new Set(), aval:e.aval, atd:0, cob:0};
+    const g = porTipo[k]; g.n++; g.pacs.add(j.p.nome); g[e.fonte]++; }));
+  let tipos = Object.values(porTipo).sort((a,b)=>b.n-a.n);
+  if(tipos.length > 9){
+    const resto = tipos.slice(8);
+    tipos = tipos.slice(0,8).concat([{rot:"Outros ("+resto.length+" tipos)", n:resto.reduce((a,x)=>a+x.n,0),
+      pacs:new Set(resto.flatMap(x=>Array.from(x.pacs))), outros:true,
+      atd:resto.reduce((a,x)=>a+x.atd,0), cob:resto.reduce((a,x)=>a+x.cob,0),
+      nomesTipos:resto.map(x=>x.rot)}]);
+  }
+  const totEv = tipos.reduce((a,x)=>a+x.n,0);
+  const tiposItens = tipos.map((g,i)=>{
+    grafDados["tp:"+i] = {tipo:"cont", titulo:g.rot, linhas:[
+        [String(g.n), (g.n===1?"vez":"vezes")+" · "+pct(g.n,totEv)+" do total", g.aval?"--g-sai":"--g-ent"],
+        [String(g.pacs.size), g.pacs.size===1?"paciente":"pacientes"]],
+      sub:"origem do registro: "+[g.atd?g.atd+" atendimento(s)":"", g.cob?g.cob+" cobrança(s)":""].filter(Boolean).join(" · "),
+      nomes: g.outros ? g.nomesTipos : Array.from(g.pacs), nomesTit: g.outros ? "tipos reunidos" : "pacientes"};
+    return {rot:g.rot.charAt(0).toUpperCase()+g.rot.slice(1), n:g.n, tip:"tp:"+i,
+            cor: g.outros ? "--g7" : (g.aval ? "--g-sai" : "--g-ent"), txt:g.n+" · "+pct(g.n,totEv)};
+  });
+
+  /* 4. por que não fecharam */
+  const soAval = js.filter(j=>j.situ==="aval");
+  const porMot = {};
+  soAval.forEach(j=>{ const k = j.p.nfMot || ""; porMot[k] = porMot[k] || []; porMot[k].push(j); });
+  const motivos = Object.entries(porMot).sort((a,b)=>(a[0]===""?1:0)-(b[0]===""?1:0) || b[1].length-a[1].length)
+    .map(([k,l],i)=>{
+      const rot = k ? (ROTULO_MOTIVO_NF[k]||k) : "Motivo não anotado";
+      const dets = l.filter(j=>j.p.nfDet).map(j=>j.p.nome+": “"+j.p.nfDet+"”");
+      grafDados["mo:"+i] = {tipo:"cont", titulo:rot,
+        linhas:[[String(l.length), pct(l.length, soAval.length)+" de quem não fechou", k?"--g-sai":"--g7"]],
+        nomes: dets.length ? dets : l.map(j=>j.p.nome), nomesTit: dets.length ? "o que disseram" : "pacientes"};
+      return {rot, n:l.length, tip:"mo:"+i, apagado:!k, cor:k?"--g-sai":"--g7",
+              txt:l.length+" · "+pct(l.length, soAval.length)};
+    });
+
+  /* 5. lista para agir */
+  const lista = soAval.slice().sort((a,b)=>String(b.aval1).localeCompare(String(a.aval1)));
+  const recente = 30;
+
+  const btnPer = (k,r)=>'<button class="minibtn" data-pcper="'+k+'">'+r+'</button>';
+  return '<div class="sec-h"><h2>Painel de pacientes</h2>'
+    + '<span class="hint">de onde vêm, o que fazem e quem não fecha</span></div>'
+    + '<div class="card"><div class="grid2">'
+    + '<div class="field"><label for="pcDe">Chegaram de</label><input id="pcDe" type="date" value="'+(painelPac.de||"")+'"></div>'
+    + '<div class="field"><label for="pcAte">até</label><input id="pcAte" type="date" value="'+(painelPac.ate||"")+'"></div></div>'
+    + '<div class="rowbtns" style="margin-top:6px">'+btnPer("tri","3 meses")+btnPer("ano12","12 meses")
+    + btnPer("ano","Este ano")+btnPer("tudo","Tudo")+'</div>'
+    + (dentsEv.size ? '<div class="field" style="margin-top:8px"><label for="pcDent">Dentista</label><select id="pcDent">'
+        + '<option value="">todos</option>'
+        + Array.from(dentsEv).map(id=>'<option value="'+esc(id)+'"'+(painelPac.dent===id?" selected":"")+'>'
+            + esc(nomeDent.get(id)||"dentista "+String(id).slice(0,6))+'</option>').join("")
+        + '</select></div>' : "")
+    + '</div>'
+
+    + '<div class="tiles" style="margin-top:12px">'
+    + '<div class="tile"><b>'+n+'</b><span>chegaram no período</span></div>'
+    + '<div class="tile ok"><b>'+nProc+'</b><span>fizeram procedimento</span></div>'
+    + '<div class="tile warn"><b>'+nAval+'</b><span>só avaliação</span></div>'
+    + '<div class="tile"><b>'+pct(nProc, avaliados)+'</b><span>conversão da avaliação</span></div>'
+    + '<div class="tile"><b>'+nVolt+'</b><span>voltaram outra vez</span></div>'
+    + (nSem ? '<div class="tile"><b>'+nSem+'</b><span>sem registro ainda</span></div>' : "")
+    + '</div>'
+    + ((semOrigem || nSem || nSoCob) ? '<div class="aviso" style="margin-top:8px">'
+        + (semOrigem ? '<b>'+plural(semOrigem,"paciente","pacientes")+' sem origem</b> — sem isso o gráfico '
+            + 'de origem não diz de onde vem o paciente. Preencha em Pacientes › ficha › Editar cadastro. ' : "")
+        + (nSem ? '<b>'+plural(nSem,"paciente","pacientes")+'</b> não têm atendimento nem cobrança: '
+            + 'entram como "sem registro" e contam pela data do cadastro. ' : "")
+        + (nSoCob ? plural(nSoCob,"paciente conta","pacientes contam")+' como "fez procedimento" '
+            + 'só pela cobrança, sem atendimento registrado.' : "")
+        + '</div>' : "")
+
+    + '<div class="sec-h" style="margin-top:16px"><h2>O caminho do paciente</h2>'
+    + '<span class="hint">toque nas barras para ver quem</span></div>'
+    + '<div class="card">'+svgContagem(funil, {aria:"Funil de pacientes", rotW:170, vazio:"Ninguém chegou no período."})+'</div>'
+
+    + '<div class="card" style="margin-top:10px"><div class="eyebrow">Pacientes novos por mês</div>'
+    + '<div style="margin-top:10px">'+svgNovosMes(js)+'</div></div>'
+
+    + '<div class="sec-h" style="margin-top:16px"><h2>De onde vieram</h2>'
+    + '<span class="hint">barra cheia = quem fechou</span></div>'
+    + '<div class="card">'+svgContagem(origens, {parte:true, aria:"Origem dos pacientes", valW:110})
+    + '<div class="graf-leg"><span><i style="background:var(--g1);opacity:.35"></i>chegaram</span>'
+    + '<span><i style="background:var(--g-ent)"></i>fizeram procedimento</span></div></div>'
+
+    + '<div class="sec-h" style="margin-top:16px"><h2>Tipo de atendimento</h2>'
+    + '<span class="hint">quantas vezes cada um aparece</span></div>'
+    + '<div class="card">'+svgContagem(tiposItens, {aria:"Tipos de atendimento", rotW:170,
+        vazio:"Nenhum atendimento ou cobrança no período."})
+    + '<div class="graf-leg"><span><i style="background:var(--g-sai)"></i>avaliação / consulta</span>'
+    + '<span><i style="background:var(--g-ent)"></i>procedimento</span></div></div>'
+
+    + '<div class="sec-h" style="margin-top:16px"><h2>Por que não fecharam</h2>'
+    + '<span class="hint">'+plural(soAval.length,"paciente","pacientes")+' só com avaliação</span></div>'
+    + '<div class="card">'+svgContagem(motivos, {aria:"Motivos de não fechar", rotW:170,
+        vazio:"Todo mundo que avaliou fechou tratamento no período."})+'</div>'
+
+    + (lista.length ? '<div class="sec-h" style="margin-top:16px"><h2>Avaliaram e não fecharam</h2>'
+        + '<span class="hint">anote o motivo aqui mesmo</span></div>'
+      + '<div class="rolar"><table class="tab-rel"><thead><tr><th>Paciente</th><th>Avaliação</th>'
+      + '<th>Origem</th><th>Telefone</th><th>Motivo</th></tr></thead><tbody>'
+      + lista.map(j=>{ const p=j.p;
+          return '<tr><td><button class="lnk" data-pcficha="'+esc(p.id)+'" style="background:none;border:0;padding:0;'
+            + 'font:inherit;cursor:pointer;text-align:left">'+esc(p.nome)+'</button></td>'
+            + '<td>'+(j.aval1?fmtData(j.aval1):"—")
+            + (j.diasDesde!==null ? '<br><small style="color:'+(j.diasDesde<=recente?'var(--ink-3)':'var(--warn)')+'">há '
+                + plural(j.diasDesde,"dia","dias")+(j.diasDesde<=recente?" · ainda recente":"")+'</small>' : "")+'</td>'
+            + '<td>'+(p.origem?esc(ROTULO_ORIGEM_PAC[p.origem]||p.origem):'<span style="color:var(--ink-3)">—</span>')+'</td>'
+            + '<td>'+(p.tel?'<a class="lnk mono" href="tel:'+p.tel.replace(/\D/g,"")+'">'+esc(p.tel)+'</a>':"—")+'</td>'
+            + '<td><select data-nfpac="'+esc(p.id)+'" aria-label="Motivo de '+esc(p.nome)+'">'
+            + '<option value="">— anotar —</option>'
+            + MOTIVOS_NF.map(([v,r])=>'<option value="'+v+'"'+(p.nfMot===v?" selected":"")+'>'+r+'</option>').join("")
+            + '</select>'+(p.nfDet?'<br><small style="color:var(--ink-3)">'+esc(p.nfDet)+'</small>':"")+'</td></tr>';
+        }).join("")
+      + '</tbody></table></div>'
+      + '<div class="rowbtns" style="margin-top:8px"><button class="minibtn" id="pcCsv">Baixar CSV da lista</button></div>' : "")
+
+    + '<div class="stage" style="margin-top:14px"><b>Como o painel conta.</b> Cada atendimento registrado e cada '
+    + 'cobrança lançada é uma vinda do paciente. Se o nome tem “avaliação” ou “consulta”, é avaliação; '
+    + 'qualquer outra coisa é procedimento. Quem só tem avaliação — ou tem o motivo de não fechar anotado — '
+    + 'está em <b>só avaliação</b>. O período é pela <b>primeira vinda</b>; sem vinda nenhuma, pela data do cadastro. '
+    + 'Quem avaliou há menos de '+recente+' dias pode ainda fechar: está marcado como recente.</div>';
+}
+
+async function salvarMotivoNf(pid, mot, det){
+  const p = pacById(pid); if(!p) return;
+  if((p.nfMot||"") !== mot) p.nfEm = mot ? new Date().toISOString() : "";
+  p.nfMot = mot; if(det !== undefined) p.nfDet = mot ? det : "";
+  if(!mot) p.nfDet = "";
+  save();
+  const ok = await naNuvem(async ()=>{ await DB.gravarPaciente(p); }, "motivo de não fechar");
+  if(ok) toast(mot ? p.nome+": "+ROTULO_MOTIVO_NF[mot] : p.nome+": motivo apagado");
+  renderFinanceiro();
+}
+
+function ligarPainelPac(){
+  if(!painelPac) painelPac = painelPacInicial();
+  ligarTipGraficos($("#finPainel"));
+  const mudar = (id, campo)=>{ const el=$("#"+id); if(el)
+    el.addEventListener("change", ()=>{ painelPac[campo]=el.value; renderFinanceiro(); }); };
+  mudar("pcDe","de"); mudar("pcAte","ate"); mudar("pcDent","dent");
+  $$("#finPainel [data-pcper]").forEach(b=>b.addEventListener("click", ()=>{
+    const h = new Date(), q = b.dataset.pcper;
+    if(q==="tri"){ painelPac.de=ISO(new Date(h.getFullYear(), h.getMonth()-2, 1)); painelPac.ate=ISO(h); }
+    if(q==="ano12"){ painelPac.de=painelPacInicial().de; painelPac.ate=ISO(h); }
+    if(q==="ano"){ painelPac.de=h.getFullYear()+"-01-01"; painelPac.ate=ISO(h); }
+    if(q==="tudo"){ painelPac.de=""; painelPac.ate=""; }
+    renderFinanceiro();
+  }));
+  $$("#finPainel [data-nfpac]").forEach(s=>s.addEventListener("change", ()=>{
+    const mot = s.value;
+    let det = "";
+    if(mot){ const r = prompt("O que o paciente disse? (opcional)", (pacById(s.dataset.nfpac)||{}).nfDet||"");
+             det = (r===null ? "" : r.trim().slice(0,300)); }
+    salvarMotivoNf(s.dataset.nfpac, mot, det);
+  }));
+  $$("#finPainel [data-pcficha]").forEach(b=>b.addEventListener("click", ()=>{
+    const pid = b.dataset.pcficha;
+    document.querySelector(".tab[data-scr='pacientes']").click();
+    setTimeout(()=>abrirPaciente(pid), 120);
+  }));
+  const csv=$("#pcCsv"); if(csv) csv.addEventListener("click", ()=>baixarCSV("avaliaram-e-nao-fecharam",
+    [["Paciente","Avaliação","Dias desde","Origem","Detalhe da origem","Telefone","Motivo","O que disse"]].concat(
+      jornadas().filter(j=>j.situ==="aval").map(j=>[j.p.nome, j.aval1||"", j.diasDesde==null?"":j.diasDesde,
+        ROTULO_ORIGEM_PAC[j.p.origem]||"", j.p.origemDet||"", j.p.tel||"",
+        ROTULO_MOTIVO_NF[j.p.nfMot]||"", j.p.nfDet||""]))));
 }
 
 /* =====================================================================
