@@ -2046,7 +2046,7 @@ function enderecoPac(p){
 const UFS_PAC = ["AC","AL","AP","AM","BA","CE","DF","ES","GO","MA","MT","MS","MG",
   "PA","PB","PR","PE","PI","RJ","RN","RS","RO","RR","SC","SP","SE","TO"];
 
-const VERSAO = "v98 · 10/12/2026";
+const VERSAO = "v99 · 10/12/2026";
 
 const BACKEND = {
   url: "https://oqncwkwduiniiubklhwk.supabase.co",
@@ -9919,6 +9919,8 @@ function cartaoParceiro(p, edita){
         ${p.email?`<a class="minibtn" href="mailto:${p.email}">E-mail</a>`:""}
         ${pode("valores")&&Number((resumoParceiro(p.id)||{}).pedidos||0)
           ? `<button class="minibtn" data-parcped="${p.id}">Ver pedidos</button>`:""}
+        ${p.tipo==="Clínica parceira" && p.ativo!==false && servExtAdmin()
+          ? `<button class="minibtn" data-parcext="${p.id}">+ Lançar serviço externo</button>`:""}
         ${edita?`<button class="minibtn" data-parced="${p.id}">Editar cadastro</button>`:""}
       </div>
     </div></div>`;
@@ -9997,6 +9999,12 @@ function ligarParceiros(){
     renderParceiros();
   }));
 
+  /* v99: da clínica parceira direto para o lançamento do serviço externo */
+  $$("#parcBox [data-parcext]").forEach(b=>b.addEventListener("click", ()=>{
+    document.querySelector(".tab[data-scr='financeiro']").click();
+    finAba = "externos"; extForm = {parceiro_id: b.dataset.parcext};
+    renderFinanceiro(); window.scrollTo({top:0, behavior:"instant"});
+  }));
   $$("#parcBox [data-parced]").forEach(b=>b.addEventListener("click", ()=>{
     parcForm = {id:b.dataset.parced}; renderParceiros();
     const c = $("#parcCard"); if(c) c.scrollIntoView({behavior:"smooth", block:"center"});
@@ -14919,6 +14927,9 @@ function ligarExternos(){
 function renderFinanceiro(){
   const alvo = $("#finPainel"); if(!alvo) return;
   $$("#finAbas button").forEach(b=>b.setAttribute("aria-selected", String(b.dataset.fin===finAba)));
+  /* v99: no celular a barra de abas rola para o lado; a aba aberta fica à vista */
+  setTimeout(()=>{ const bar=$("#finAbas"), at=$("#finAbas button[aria-selected='true']");
+    if(bar && at && !at.hidden) bar.scrollLeft = Math.max(0, at.offsetLeft - (bar.clientWidth - at.offsetWidth)/2); }, 0);
   const podeVer = pode("projecao");
   const verTaxa = pode("projecao") && !pode("soMinhas");   // taxa é da clínica, não do dentista
   /* despesas e contas de recebimento têm chave PRÓPRIA, e não a mesma
