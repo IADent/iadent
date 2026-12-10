@@ -1047,6 +1047,8 @@ canvas.dit-cv{flex:1;height:64px;width:100%;display:block;min-width:0}
 .pac-status.ok{color:var(--ok)}
 .pac-status.erro{color:var(--warn)}
 .dit-pac{display:block;font-size:12.5px;color:var(--ink-2);font-weight:500;margin-top:2px}
+.conta-obrig{font-size:12px;color:var(--warn);margin-top:4px;display:block}
+.field.missing select{border-color:var(--warn)}
 .dit-conta{font-family:var(--f-mono);font-size:14px;font-weight:600;min-width:92px;text-align:right}
 .dit-estado{display:flex;align-items:center;gap:8px;margin-top:9px;font-size:12.5px;
   color:var(--ink-2);flex-wrap:wrap}
@@ -1648,6 +1650,7 @@ html[data-toque="sim"] .item:hover{border-color:var(--line)}
         <button role="tab" aria-selected="false" data-fin="recebidos">Recebimentos</button>
         <button role="tab" aria-selected="false" data-fin="notas">Notas fiscais</button>
         <button role="tab" aria-selected="false" data-fin="despesas">Despesas</button>
+        <button role="tab" aria-selected="false" data-fin="externos">Serviços externos (PJ)</button>
         <button role="tab" aria-selected="false" data-fin="exclusoes">Exclusões e correções</button>
         <button role="tab" aria-selected="false" data-fin="producao">Produção</button>
         <button role="tab" aria-selected="false" data-fin="precos">Preços</button>
@@ -2043,7 +2046,7 @@ function enderecoPac(p){
 const UFS_PAC = ["AC","AL","AP","AM","BA","CE","DF","ES","GO","MA","MT","MS","MG",
   "PA","PB","PR","PE","PI","RJ","RN","RS","RO","RR","SC","SP","SE","TO"];
 
-const VERSAO = "v95 · 02/12/2026";
+const VERSAO = "v97 · 09/12/2026";
 
 const BACKEND = {
   url: "https://oqncwkwduiniiubklhwk.supabase.co",
@@ -2722,6 +2725,16 @@ const DB = {
           "resumo,campos,antes,depois,motivo,autor,feito_em&order=feito_em.desc");
       }catch(e){ S.correcoes = null; }
     }catch(e){ /* sem a atualização de despesas no banco, a tela diz isso */ }
+
+    /* v97 — serviços feitos em outras clínicas (PJ do dentista). A RLS só
+       devolve os do próprio dentista, ou todos para administrador/proprietário. */
+    S.servExt = null;
+    try{
+      S.servExt = await DB.rest("GET","servicos_externos?select=id,dentista_id,parceiro_id,"+
+        "atendido_em,procedimento,paciente_ref,valor,nf_numero,nf_emitida_em,vencimento,"+
+        "recebido_em,conta_id,cancelado_em,cancelado_motivo,observacao,criado_em"+
+        "&order=atendido_em.desc");
+    }catch(e){ S.servExt = null; }
 
     /* contas de recebimento: SÓ o apelido vem por aqui. Banco, agência,
        conta e chave PIX ficam na tabela, atrás da RLS, e nem chegam ao
@@ -14630,6 +14643,274 @@ function ligarContas(){
   });
 }
 
+
+/* ================= SERVIÇOS EXTERNOS (PJ) — v97 =================
+   O dentista atende em OUTRA clínica, por procedimento, recebe na conta PJ
+   dele e emite NF para a clínica que o chamou. É dinheiro dele, não da
+   clínica: fica FORA do caixa e do fluxo da clínica e entra só no fluxo do
+   dentista ("na clínica" + "fora, PJ"). Não se apaga: cancela com motivo. */
+const servExtPode = () => !!usuario &&
+  ["DentistaProprietario","Administrador","Dentista"].includes(usuario.perfil);
+const servExtMeuId = () => (MODO==="nuvem" && DB.meuId) ? DB.meuId : (usuario && usuario.id);
+let extForm = null;        // null fechado · {} novo · {id,...} editando
+let extDent = null;        // dentista em foco (admin escolhe; os outros veem o próprio)
+let extMes = null;         // mês do resumo, "AAAA-MM"
+
+const servExtLista = () => (S.servExt||[]);
+const clinicasParceiras = () => parceiros().filter(p=>p.tipo==="Clínica parceira" && p.ativo!==false);
+const contasPJ = dent => (contasAtivas()||[]).filter(c=>c.titular_tipo==="pj"
+  && (!c.dono_id || !dent || c.dono_id===dent));
+const nomeParceiro = id => { const p = parceiros().find(x=>x.id===id); return p ? p.nome : "—"; };
+
+function servExtSituacao(s){
+  if(s.cancelado_em) return ["cancelado","neutral"];
+  if(s.recebido_em)  return ["recebido","ok"];
+  if(!s.nf_numero)   return ["NF a emitir","warn"];
+  if(s.vencimento && s.vencimento < hojeISO()) return ["atrasado","crit"];
+  return ["a receber","neutral"];
+}
+
+/* dentistas que aparecem no seletor: o próprio, quem tem serviço lançado e
+   quem tem produção na clínica */
+function servExtDentistas(){
+  const m = new Map();
+  const eu = servExtMeuId();
+  if(eu) m.set(eu, usuario.nome || "Eu");
+  (S.analitico||[]).forEach(a=>{ if(a.dentista_id && !m.has(a.dentista_id)) m.set(a.dentista_id, a.dentista||"—"); });
+  servExtLista().forEach(s=>{ if(s.dentista_id && !m.has(s.dentista_id)){
+    const u = (S.usuarios||[]).find(x=>x.id===s.dentista_id); m.set(s.dentista_id, u?u.nome:"—"); } });
+  return [...m.entries()];
+}
+const servExtAdmin = () => !!usuario && ["Administrador","DentistaProprietario"].includes(usuario.perfil);
+
+/* Fluxo do dentista, mês a mês. "Na clínica" = parcelas recebidas/previstas
+   das cobranças atribuídas a ele (vw_caixa_analitico, líquido de taxa).
+   "Fora (PJ)" = serviços externos não cancelados: recebido pela data de
+   recebimento; previsto pelo vencimento (ou pela data do atendimento). */
+function fluxoDentista(dent){
+  const meses = new Map();
+  const linha = mes => { if(!meses.has(mes)) meses.set(mes, {mes, cliRec:0, cliPrev:0, pjRec:0, pjPrev:0}); return meses.get(mes); };
+  (S.analitico||[]).filter(a=>a.dentista_id===dent).forEach(a=>{
+    const v = Number(a.valor_liquido ?? a.valor_bruto ?? 0);
+    if(a.recebido){ linha(String(a.recebido_em||a.previsao_credito||"").slice(0,7)).cliRec += v; }
+    else { linha(String(a.previsao_credito||"").slice(0,7)).cliPrev += v; }
+  });
+  servExtLista().filter(s=>s.dentista_id===dent && !s.cancelado_em).forEach(s=>{
+    const v = Number(s.valor||0);
+    if(s.recebido_em) linha(s.recebido_em.slice(0,7)).pjRec += v;
+    else linha(String(s.vencimento||s.atendido_em).slice(0,7)).pjPrev += v;
+  });
+  return [...meses.values()].filter(l=>l.mes).sort((a,b)=>b.mes.localeCompare(a.mes))
+    .map(l=>({...l, cliRec:cent(l.cliRec), cliPrev:cent(l.cliPrev), pjRec:cent(l.pjRec), pjPrev:cent(l.pjPrev)}));
+}
+
+function htmlExtForm(dent){
+  const e = extForm || {};
+  const clins = clinicasParceiras();
+  const pj = contasPJ(e.dentista_id || dent);
+  const op = (v,t,sel)=>`<option value="${esc(v)}"${sel?" selected":""}>${esc(t)}</option>`;
+  if(!clins.length) return `<div class="card" style="margin-top:10px;border-color:var(--warn)">
+      <b>Nenhuma clínica parceira cadastrada.</b> Cadastre a clínica que chamou você em
+      <b>Parceiros</b>, com o tipo <b>Clínica parceira</b> (nome, CNPJ para a NF, contato).
+      <div class="row" style="margin-top:8px"><button class="btn primary" id="extIrParceiros">Ir para Parceiros</button>
+      <button class="btn" id="extFechar">Fechar</button></div></div>`;
+  return `<div class="card" style="margin-top:10px">
+    <div class="eyebrow">${e.id?"Editar serviço externo":"Lançar serviço externo"}</div>
+    <div style="display:flex;flex-direction:column;gap:10px;margin-top:8px">
+      ${servExtAdmin() && !e.id ? `<div class="field"><label for="exDent">Dentista</label><select id="exDent">
+        ${servExtDentistas().map(([id,n])=>op(id,n,id===(e.dentista_id||dent))).join("")}</select></div>` : ""}
+      <div class="field"><label for="exClin">Clínica que chamou</label><select id="exClin">
+        <option value="">— escolha a clínica —</option>
+        ${clins.map(p=>op(p.id,p.nome+(p.cnpj?" · CNPJ "+p.cnpj:""),p.id===e.parceiro_id)).join("")}</select></div>
+      <div class="grid2">
+        <div class="field"><label for="exData">Data do atendimento</label>
+          <input id="exData" type="date" value="${esc(e.atendido_em||hojeISO())}" max="${hojeISO()}"></div>
+        <div class="field"><label for="exValor">Valor do procedimento (R$)</label>
+          <input id="exValor" inputmode="decimal" class="mono" value="${e.valor!=null?String(e.valor).replace(".",","):""}"></div>
+      </div>
+      <div class="field"><label for="exProc">Procedimento</label>
+        <input id="exProc" list="procList" value="${esc(e.procedimento||"")}" placeholder="Ex.: instalação de implante unitário"></div>
+      <div class="field"><label for="exRef">Referência do paciente na clínica (opcional)</label>
+        <input id="exRef" value="${esc(e.paciente_ref||"")}" placeholder="Iniciais ou nº do prontuário de lá — não precisa do nome">
+        <small style="color:var(--ink-3)">O paciente é da outra clínica: não entra no cadastro de pacientes daqui.</small></div>
+      <div class="grid2">
+        <div class="field"><label for="exVenc">Previsão de recebimento</label>
+          <input id="exVenc" type="date" value="${esc(e.vencimento||"")}"></div>
+        <div class="field"><label for="exNf">NF nº</label>
+          <input id="exNf" value="${esc(e.nf_numero||"")}" placeholder="quando emitir"></div>
+      </div>
+      <div class="grid2">
+        <div class="field"><label for="exNfData">NF emitida em</label>
+          <input id="exNfData" type="date" value="${esc(e.nf_emitida_em||"")}"></div>
+        <div class="field"><label for="exRec">Recebido em</label>
+          <input id="exRec" type="date" value="${esc(e.recebido_em||"")}" max="${hojeISO()}"></div>
+      </div>
+      <div class="field" id="exContaCampo"><label for="exConta">Conta PJ que recebeu <span id="exContaObrig" style="color:var(--warn)">${e.recebido_em?"*":""}</span></label>
+        ${pj.length ? `<select id="exConta"><option value="">— escolha a conta PJ —</option>
+          ${pj.map(c=>op(c.id,c.apelido,c.id===e.conta_id)).join("")}</select>
+          <small class="conta-obrig">Obrigatório quando houver data de recebimento.</small>`
+        : `<div class="stage" style="border-color:var(--warn)">Nenhuma conta <b>PJ</b> cadastrada para este dentista.
+            Cadastre em ⚙ Configurações › Recebimento (titular PJ).</div>`}</div>
+      <div class="field"><label for="exObs">Observação</label>
+        <input id="exObs" value="${esc(e.observacao||"")}" placeholder="opcional"></div>
+      <div class="row"><button class="btn primary" style="flex:1" id="exSalvar">${e.id?"Salvar edição":"Lançar serviço"}</button>
+        <button class="btn" id="extFechar">Cancelar</button></div>
+    </div></div>`;
+}
+
+function htmlExternos(){
+  if(S.servExt === null && MODO==="nuvem")
+    return `<div class="card" style="border-color:var(--warn)"><b>Não consegui ler os serviços externos.</b>
+      Recarregue a página; se continuar, avise o suporte.</div>`;
+  const dents = servExtDentistas();
+  if(!extDent || !dents.some(([id])=>id===extDent)) extDent = servExtMeuId() || (dents[0]||[])[0] || null;
+  const dent = extDent;
+  const nomeDent = (dents.find(([id])=>id===dent)||[])[1] || "dentista";
+  const lista = servExtLista().filter(s=>s.dentista_id===dent);
+  const mesAtual = extMes || hojeISO().slice(0,7);
+  const doMes = lista.filter(s=>!s.cancelado_em);
+  const recMes = cent(doMes.filter(s=>s.recebido_em && s.recebido_em.slice(0,7)===mesAtual).reduce((a,s)=>a+Number(s.valor),0));
+  const aRec = doMes.filter(s=>!s.recebido_em);
+  const aRecV = cent(aRec.reduce((a,s)=>a+Number(s.valor),0));
+  const semNf = doMes.filter(s=>!s.nf_numero);
+  const atras = aRec.filter(s=>s.vencimento && s.vencimento < hojeISO());
+  const fl = fluxoDentista(dent);
+  const tot = l => cent(l.cliRec+l.cliPrev+l.pjRec+l.pjPrev);
+  return `
+    <div class="stage" style="margin-bottom:10px">Procedimentos que o dentista faz <b>em outras clínicas</b>,
+      recebidos na <b>conta PJ</b> dele, com NF para a clínica que o chamou.
+      <b>Não entram no caixa da clínica</b> — só no fluxo do dentista, abaixo.</div>
+    <div class="row" style="gap:8px;flex-wrap:wrap;align-items:flex-end">
+      ${servExtAdmin() && dents.length>1 ? `<div class="field" style="min-width:200px"><label for="exDentVer">Dentista</label>
+        <select id="exDentVer">${dents.map(([id,n])=>`<option value="${esc(id)}"${id===dent?" selected":""}>${esc(n)}</option>`).join("")}</select></div>` : ""}
+      <div class="field"><label for="exMes">Mês do resumo</label>
+        <input id="exMes" type="month" value="${mesAtual}"></div>
+      <button class="btn primary" id="extNovo">+ Lançar serviço externo</button>
+    </div>
+    ${extForm ? htmlExtForm(dent) : ""}
+    <div class="kpis" style="margin-top:12px;display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px">
+      <div class="card"><div class="eyebrow">Recebido na PJ · ${nomeMes(mesAtual+"-01")}</div><b class="mono" id="exKpiRec">${fmtBRL(recMes)}</b></div>
+      <div class="card"><div class="eyebrow">A receber</div><b class="mono">${fmtBRL(aRecV)}</b><small> ${aRec.length} serviço(s)</small></div>
+      <div class="card"${semNf.length?' style="border-color:var(--warn)"':""}><div class="eyebrow">NF a emitir</div><b>${semNf.length}</b></div>
+      <div class="card"${atras.length?' style="border-color:var(--crit)"':""}><div class="eyebrow">Atrasados</div><b>${atras.length}</b></div>
+    </div>
+    <div class="sec-h" style="margin-top:16px"><h2>Serviços de ${esc(nomeDent)}</h2></div>
+    ${lista.length ? lista.map(s=>{ const [rot,cls] = servExtSituacao(s);
+      return `<div class="stage" style="margin:4px 0;padding:8px 10px${s.cancelado_em?";opacity:.6":""}">
+        <div style="display:flex;gap:8px;align-items:baseline;flex-wrap:wrap">
+          <span class="mono" style="font-size:12px;color:var(--ink-3)">${fmtData(s.atendido_em)}</span>
+          <b>${esc(nomeParceiro(s.parceiro_id))}</b>
+          <span>${esc(s.procedimento)}${s.paciente_ref?` <small style="color:var(--ink-3)">· ${esc(s.paciente_ref)}</small>`:""}</span>
+          <b class="mono">${fmtBRL(s.valor)}</b>
+          <span class="pill ${cls}">${rot}</span>
+          ${s.nf_numero?`<span class="pill neutral">NF ${esc(s.nf_numero)}</span>`:""}
+          ${s.recebido_em?`<span class="pill neutral">${fmtData(s.recebido_em)} · ${esc(nomeConta(s.conta_id)||"conta")}</span>`
+            :(s.vencimento&&!s.cancelado_em?`<small style="color:var(--ink-3)">previsto ${fmtData(s.vencimento)}</small>`:"")}
+          ${s.cancelado_em?`<small style="color:var(--ink-3)">motivo: ${esc(s.cancelado_motivo||"")}</small>`
+            :`<button class="minibtn" data-exedit="${s.id}">editar</button>
+              ${!s.recebido_em?`<button class="minibtn" data-exrec="${s.id}">recebi</button>`:""}
+              <button class="minibtn" data-excanc="${s.id}" style="color:var(--crit)">cancelar</button>`}
+        </div></div>`; }).join("")
+      : `<div class="stage">Nenhum serviço externo lançado para ${esc(nomeDent)}.</div>`}
+    <div class="sec-h" style="margin-top:18px"><h2>Fluxo de ${esc(nomeDent)}</h2></div>
+    <div class="stage" style="margin-bottom:6px">Na clínica = recebimentos das cobranças atribuídas a ele (líquido de taxa).
+      Fora (PJ) = serviços externos. Recebido pela data em que entrou; previsto pela data esperada.</div>
+    ${fl.length ? `<div style="overflow-x:auto"><table class="tab-rel" id="exFluxo">
+      <thead><tr><th>Mês</th><th>Na clínica<br><small>recebido · previsto</small></th>
+        <th>Fora (PJ)<br><small>recebido · previsto</small></th><th>Total</th></tr></thead>
+      <tbody>${fl.map(l=>`<tr><td>${nomeMes(l.mes+"-01")}</td>
+        <td class="mono">${fmtBRL(l.cliRec)} · <span style="color:var(--ink-3)">${fmtBRL(l.cliPrev)}</span></td>
+        <td class="mono">${fmtBRL(l.pjRec)} · <span style="color:var(--ink-3)">${fmtBRL(l.pjPrev)}</span></td>
+        <td class="mono"><b>${fmtBRL(tot(l))}</b></td></tr>`).join("")}</tbody></table></div>`
+      : `<div class="stage">Sem movimento ainda.</div>`}`;
+}
+
+async function servExtGravar(corpo, id){
+  if(MODO==="nuvem"){
+    return await naNuvem(async ()=>{
+      if(id) await DB.rest("PATCH","servicos_externos?id=eq."+id, corpo);
+      else   await DB.rest("POST","servicos_externos", {clinica_id:DB.clinica, ...corpo});
+      await DB.carregarCaixa();
+    }, "serviço externo");
+  }
+  S.servExt = S.servExt || [];
+  if(id){ const s = S.servExt.find(x=>x.id===id); if(s) Object.assign(s, corpo); }
+  else S.servExt.unshift({id:"se"+Date.now(), criado_em:new Date().toISOString(), ...corpo});
+  save(); return true;
+}
+
+function ligarExternos(){
+  const dv = $("#exDentVer");
+  if(dv) dv.addEventListener("change", ()=>{ extDent = dv.value; extForm = null; renderFinanceiro(); });
+  const mm = $("#exMes");
+  if(mm) mm.addEventListener("change", ()=>{ extMes = mm.value || null; renderFinanceiro(); });
+  const nv = $("#extNovo");
+  if(nv) nv.addEventListener("click", ()=>{ extForm = {}; renderFinanceiro(); });
+  const fe = $("#extFechar");
+  if(fe) fe.addEventListener("click", ()=>{ extForm = null; renderFinanceiro(); });
+  const ip = $("#extIrParceiros");
+  if(ip) ip.addEventListener("click", ()=>{ extForm = null;
+    document.querySelector(".tab[data-scr='parceiros']").click(); });
+  const rec = $("#exRec");
+  if(rec) rec.addEventListener("input", ()=>{ const o=$("#exContaObrig"); if(o) o.textContent = rec.value ? "*" : ""; });
+  const ed = $("#exDent");
+  if(ed) ed.addEventListener("change", ()=>{ extForm = {...extForm, dentista_id: ed.value}; renderFinanceiro(); });
+
+  $$("#finPainel [data-exedit]").forEach(b=>b.addEventListener("click", ()=>{
+    const s = servExtLista().find(x=>x.id===b.dataset.exedit); if(!s) return;
+    extForm = {...s}; renderFinanceiro(); window.scrollTo({top:0, behavior:"smooth"});
+  }));
+  $$("#finPainel [data-exrec]").forEach(b=>b.addEventListener("click", ()=>{
+    const s = servExtLista().find(x=>x.id===b.dataset.exrec); if(!s) return;
+    extForm = {...s, recebido_em: hojeISO()}; renderFinanceiro();
+    setTimeout(()=>{ const c=$("#exConta"); if(c) c.focus(); }, 50);
+    window.scrollTo({top:0, behavior:"smooth"});
+  }));
+  $$("#finPainel [data-excanc]").forEach(b=>b.addEventListener("click", async ()=>{
+    const s = servExtLista().find(x=>x.id===b.dataset.excanc); if(!s) return;
+    let motivo = "", aviso = "";
+    for(;;){
+      motivo = prompt(aviso + "Motivo do cancelamento (obrigatório):\n\n" + s.procedimento + " — "
+        + nomeParceiro(s.parceiro_id) + " — " + fmtBRL(s.valor)
+        + "\n\nO serviço não é apagado: fica cancelado, com o motivo, na auditoria.", motivo);
+      if(motivo === null) return;
+      motivo = motivo.trim(); if(motivo.length >= 5) break;
+      aviso = "⚠ O motivo é obrigatório (mínimo de 5 letras).\n\n";
+    }
+    const ok = await servExtGravar({cancelado_em:new Date().toISOString(), cancelado_motivo:motivo}, s.id);
+    if(ok === false) return;
+    renderFinanceiro(); toast("Serviço cancelado.");
+  }));
+
+  const sv = $("#exSalvar");
+  if(sv) sv.addEventListener("click", async ()=>{
+    const e = extForm || {};
+    const dent = ($("#exDent") && $("#exDent").value) || e.dentista_id || extDent || servExtMeuId();
+    const clin = $("#exClin").value, proc = $("#exProc").value.trim();
+    const valor = numBR($("#exValor").value);
+    const rec = $("#exRec").value || null;
+    const conta = $("#exConta") ? ($("#exConta").value || null) : null;
+    if(!clin){ toast("Escolha a clínica que chamou."); $("#exClin").focus(); return; }
+    if(!$("#exData").value){ toast("Informe a data do atendimento."); $("#exData").focus(); return; }
+    if(!proc){ toast("Informe o procedimento."); $("#exProc").focus(); return; }
+    if(!(valor>0)){ toast("Informe o valor do procedimento."); $("#exValor").focus(); return; }
+    if(rec && !conta){
+      const c = $("#exContaCampo"); if(c) c.classList.add("missing");
+      toast("Escolha a conta PJ que recebeu."); if($("#exConta")) $("#exConta").focus(); return;
+    }
+    const corpo = {dentista_id: dent, parceiro_id: clin, atendido_em: $("#exData").value,
+      procedimento: proc, paciente_ref: $("#exRef").value.trim() || null, valor,
+      vencimento: $("#exVenc").value || null, nf_numero: $("#exNf").value.trim() || null,
+      nf_emitida_em: $("#exNfData").value || null, recebido_em: rec, conta_id: conta,
+      observacao: $("#exObs").value.trim() || null};
+    if(e.id) delete corpo.dentista_id;
+    const ok = await servExtGravar(corpo, e.id);
+    if(ok === false) return;
+    extForm = null; extDent = dent; renderFinanceiro();
+    toast(e.id ? "Serviço atualizado." : "Serviço externo lançado — fora do caixa da clínica.");
+  });
+}
+
 function renderFinanceiro(){
   const alvo = $("#finPainel"); if(!alvo) return;
   $$("#finAbas button").forEach(b=>b.setAttribute("aria-selected", String(b.dataset.fin===finAba)));
@@ -14662,6 +14943,10 @@ function renderFinanceiro(){
   else if(finAba==="despesas"){
     alvo.innerHTML = htmlDespesas(); ligarDespesas();
   }
+  else if(finAba==="externos"){
+    if(!servExtPode()){ finAba="producao"; alvo.innerHTML = htmlProducao(); }
+    else { alvo.innerHTML = htmlExternos(); ligarExternos(); }
+  }
   else if(finAba==="notas"){
     alvo.innerHTML = htmlNotas(); ligarNotas();
   }
@@ -14689,7 +14974,8 @@ function renderFinanceiro(){
             || (b.dataset.fin==="contas" && !pode("contas"))
             || (b.dataset.fin==="fluxo" && !podeVer)
             || (b.dataset.fin==="taxas" && !verTaxa)
-            || (b.dataset.fin==="precos" && !pode("precos"));
+            || (b.dataset.fin==="precos" && !pode("precos"))
+            || (b.dataset.fin==="externos" && !servExtPode());
   });
   /* "Onde vou lançar os valores recebidos pelo paciente? Qual campo?" —
      a resposta é Cobranças, e a tela não dizia isso em lugar nenhum.
@@ -16018,11 +16304,14 @@ function htmlQuitar(c, falta){
     + formasSimples.map(([v,r])=>'<option value="'+v+'"'+(v==="pix"?" selected":"")+'>'
         +r+'</option>').join("")
     + '</select></div></div>'
-    + (contasAtivas().length ? '<div class="field" style="margin-top:8px">'
-        + '<label for="qtConta">Em qual conta entrou</label><select id="qtConta">'
-        + '<option value="">— não informado —</option>'
+    + (contasAtivas().length ? '<div class="field" style="margin-top:8px" id="qtContaCampo">'
+        + '<label for="qtConta">Conta recebedora <b style="color:var(--warn)">*</b></label><select id="qtConta">'
+        + '<option value="">— escolha a conta —</option>'
         + contasAtivas().map(ct=>'<option value="'+ct.id+'"'+(ct.padrao?" selected":"")+'>'
-            + esc(ct.apelido)+'</option>').join("") + '</select></div>' : "")
+            + esc(ct.apelido)+'</option>').join("") + '</select>'
+        + '<small class="conta-obrig">Obrigatório: escolha em qual conta o dinheiro entrou.</small></div>'
+      : '<div class="stage" style="margin-top:8px;border-color:var(--warn)"><b>Nenhuma conta recebedora '
+        + 'cadastrada.</b> Cadastre em ⚙ Configurações › Recebimento.</div>')
     + '<div class="field" style="margin-top:8px"><label for="qtValor">Valor recebido</label>'
     + '<input id="qtValor" inputmode="decimal" class="mono" value="'
     + String(falta).replace(".",",")+'"></div>'
@@ -16113,6 +16402,13 @@ function ligarQuitacao(pacId, box){
     const cobId = quitarAberto;
     const v = numBR($("#qtValor").value);
     if(!(v>0)){ toast("Informe o valor recebido."); $("#qtValor").focus(); return; }
+    if(!($("#qtConta") && $("#qtConta").value)){
+      const campo = $("#qtContaCampo");
+      if(campo){ campo.classList.add("missing"); $("#qtConta").focus(); }
+      toast(contasAtivas().length ? "Escolha a conta recebedora."
+        : "Cadastre uma conta recebedora em Configurações › Recebimento.");
+      return;
+    }
     const d = {cobranca:cobId, valor:v, forma:$("#qtForma").value, parcelas:1,
       antecipado:false, bandeira:null, maquininha:null, nf:false, nfNum:null,
       nsu:null, taxa:null, obs:null, dia:$("#qtData").value,
@@ -16300,7 +16596,7 @@ function renderCaixa(pacId){
         </div>`:(pode("lancaCobranca")&&falta>0?`<div class="rowbtns" style="flex-basis:100%">
           <button class="minibtn" data-pagar="${c.id}">Receber ${fmtBRL(falta)}</button></div>`:"")}
         ${pode("lancaCobranca")?`<div class="rowbtns" style="flex-basis:100%">
-          <button class="minibtn" data-cbcorr="${c.id}">Corrigir valores</button>
+          <button class="minibtn" data-cbcorr="${c.id}">Editar lançamentos</button>
           ${pode("despesas")?`<button class="minibtn" data-cbexcl="${c.id}" style="color:var(--crit)">${
             ehProprietario()?"Excluir cobrança":"Pedir exclusão"}</button>`:""}</div>`:""}
         ${quitarAberto===c.id && falta>0 ? htmlQuitar(c, falta) : ""}
@@ -16352,7 +16648,7 @@ function formCorrigirCobranca(pacId, cobId){
   const num = v => String(cent(Number(v||0))).replace(".",",");
   const c = $("#caixaCard"); c.hidden = false;
   c.innerHTML = `
-    <div class="eyebrow">Corrigir cobrança — ${esc(cob.descricao||"cobrança")}</div>
+    <div class="eyebrow">Editar lançamentos — ${esc(cob.descricao||"cobrança")}</div>
     <div style="display:flex;flex-direction:column;gap:10px;margin-top:8px">
       <div class="field"><label for="ccDesc">Descrição</label>
         <input id="ccDesc" value="${esc(cob.descricao||"")}"></div>
@@ -16497,13 +16793,14 @@ function htmlPagamento(pg, ver){
       <span class="pill neutral">${ROTULO_FORMA[pg.forma_enum]||pg.forma_enum||"—"}${
         n>1?` ${n}×`:""}${pg.antecipado?" · antecipado":""}</span>
       ${pg.bandeira?`<span class="pill neutral">${pg.bandeira}</span>`:""}
-      ${nomeConta(pg.conta_id)?`<span class="pill neutral">${esc(nomeConta(pg.conta_id))}</span>`:""}
+      ${nomeConta(pg.conta_id)?`<span class="pill neutral">${esc(nomeConta(pg.conta_id))}</span>`
+        :`<span class="pill warn" title="Toque em editar e escolha a conta recebedora">sem conta</span>`}
       ${pg.nota_fiscal?`<span class="pill ok">NF${pg.nota_numero?" "+esc(pg.nota_numero):""}</span>`
         :`<span class="pill neutral">sem NF</span>`}
       <button class="minibtn" data-nf="${pg.id}">${pg.nota_fiscal?"Ver dados da NF":"Dados para a NF"}</button>
       <span class="mono" style="font-size:11px;color:var(--ink-3)">${fmtData((pg.pago_em||"").slice(0,10))}${
         pg.nsu?" · NSU "+pg.nsu:""}</span>
-      ${pode("despesas")?`<button class="minibtn" data-pgcorr="${pg.id}" data-cob="${pg.cobranca_id}">corrigir</button>
+      ${pode("despesas")?`<button class="minibtn" data-pgcorr="${pg.id}" data-cob="${pg.cobranca_id}">editar</button>
         <button class="minibtn" data-pgexcl="${pg.id}" style="color:var(--crit)">${ROTULO_EXCLUIR()}</button>`:""}
     </div>
     ${ver?`<div style="margin-top:5px;font-size:12px;color:var(--ink-2)">
@@ -16920,7 +17217,7 @@ function formPagamento(pacId, cobId, pgId){
   const c = $("#caixaCard"); c.hidden=false;
   const ver = pode("projecao");
   c.innerHTML = `
-    <div class="eyebrow">${edit?"Corrigir pagamento":"Registrar pagamento"} — ${cob.descricao||"cobrança"}</div>
+    <div class="eyebrow">${edit?"Editar pagamento":"Registrar pagamento"} — ${cob.descricao||"cobrança"}</div>
     <div style="display:flex;flex-direction:column;gap:10px;margin-top:8px">
       <div class="grid2">
         <div class="field"><label for="pgValor">Valor recebido (R$)</label>
@@ -16953,11 +17250,14 @@ function formPagamento(pacId, cobId, pgId){
             `<option value="${m.id}"${m.padrao?" selected":""}>${m.apelido}${
               m.marca?" · "+m.marca:""}${m.modelo?" · "+m.modelo:""}</option>`).join("")}</select></div>
       </div>
-      ${contasAtivas().length?`<div class="field"><label for="pgConta">Em qual conta entrou</label>
+      ${contasAtivas().length?`<div class="field" id="pgContaCampo"><label for="pgConta">Conta recebedora <b style="color:var(--warn)">*</b></label>
         <select id="pgConta">
-          <option value="">— não informado —</option>
+          <option value="">— escolha a conta —</option>
           ${contasAtivas().map(ct=>`<option value="${ct.id}"${ct.padrao?" selected":""}>${
-            esc(ct.apelido)}</option>`).join("")}</select></div>`:""}
+            esc(ct.apelido)}</option>`).join("")}</select>
+        <small class="conta-obrig">Obrigatório: escolha em qual conta o dinheiro entrou.</small></div>`
+        :`<div class="stage" style="border-color:var(--warn)"><b>Nenhuma conta recebedora cadastrada.</b>
+          Cadastre em ⚙ Configurações › Recebimento antes de registrar o pagamento.</div>`}
       <!-- Nota fiscal: pedido do Dr. Leonardo. Fica junto do pagamento
            porque é ali que se sabe se emitiu, não depois. -->
       <div class="grid2">
@@ -16980,10 +17280,10 @@ function formPagamento(pacId, cobId, pgId){
       <div class="field"><label for="pgObs">Observação</label>
         <input id="pgObs" placeholder="opcional"></div>
       <div id="pgPrev" class="stage"></div>
-      ${edit?`<div class="stage" id="pgAvisoEdit">Corrigir valor, forma, parcelas, data, maquininha ou bandeira
+      ${edit?`<div class="stage" id="pgAvisoEdit">Editar valor, forma, parcelas, data, maquininha ou bandeira
         <b>recalcula as parcelas de recebimento</b> deste pagamento — conciliações marcadas à mão nelas
         são refeitas. A alteração fica na auditoria com o seu nome e a hora.</div>`:""}
-      <div class="row"><button class="btn primary" style="flex:1" id="pgSalvar">${edit?"Salvar correção":"Registrar pagamento"}</button>
+      <div class="row"><button class="btn primary" style="flex:1" id="pgSalvar">${edit?"Salvar edição":"Registrar pagamento"}</button>
         <button class="btn" id="pgCancelar">Cancelar</button></div>
     </div>`;
 
@@ -16996,6 +17296,11 @@ function formPagamento(pacId, cobId, pgId){
     por("pgBand", edit.bandeira||"");
     por("pgMaq", edit.maquininha_id||"");
     por("pgConta", edit.conta_id||"");
+    if(!edit.conta_id && $("#pgContaCampo")){
+      $("#pgContaCampo").classList.add("missing");
+      const s = $("#pgContaCampo .conta-obrig");
+      if(s) s.textContent = "Este recebimento está sem conta. Escolha a conta recebedora (pede justificativa).";
+    }
     por("pgNF", edit.nota_fiscal ? "sim" : "nao");
     por("pgNFNum", edit.nota_numero||"");
     /* sem data gravada, o campo fica vazio — o padrão "hoje" do formulário
@@ -17088,6 +17393,16 @@ function formPagamento(pacId, cobId, pgId){
       taxa: $("#pgTaxa") && $("#pgTaxa").value.trim()!=="" ? numBR($("#pgTaxa").value) : null,
       conta: $("#pgConta") ? ($("#pgConta").value||null) : null,
       obs: $("#pgObs").value.trim()||null, dia:$("#pgData").value};
+    /* v96 — conta recebedora é obrigatória no recebimento novo. Na edição de
+       um recebimento antigo sem conta, avisa mas não trava: escolher a conta
+       ali conta como edição de valor e pede justificativa. */
+    if(!d.conta && !edit){
+      const campo = $("#pgContaCampo");
+      if(campo){ campo.classList.add("missing"); $("#pgConta").focus(); }
+      toast(contasAtivas().length ? "Escolha a conta recebedora."
+        : "Cadastre uma conta recebedora em Configurações › Recebimento.");
+      return;
+    }
     if(edit){ await salvarCorrecaoPagamento(pacId, edit, d); return; }
     let novoPagId = null;
     if(MODO==="nuvem"){
@@ -18439,7 +18754,7 @@ window.MD = {
   buscarCep, formCorrigirCobranca, salvarCorrecaoPagamento, excluirDireto,
   pedirJustificativa, htmlCorrecoes, htmlRelExclusoes, atualizarAvisoExclusao, exclusoesParaMim,
   htmlDespTabela, htmlDespLancamentos,
-  VFX, vfxAbrir, vfxFechar, abrirDitado, fecharDitado, pacCadastrado,
+  VFX, vfxAbrir, vfxFechar, abrirDitado, fecharDitado, pacCadastrado, fluxoDentista,
   interpretar,
   ligarDitado, get fichaAtual(){ return ficha; }, set fichaAtual(v){ ficha = v; },
   montarTip, ligarTipGraficos, mostrarTip, esconderTip,
