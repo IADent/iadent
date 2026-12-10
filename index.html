@@ -2052,7 +2052,7 @@ function enderecoPac(p){
 const UFS_PAC = ["AC","AL","AP","AM","BA","CE","DF","ES","GO","MA","MT","MS","MG",
   "PA","PB","PR","PE","PI","RJ","RN","RS","RO","RR","SC","SP","SE","TO"];
 
-const VERSAO = "v100 · 10/12/2026";
+const VERSAO = "v101 · 10/12/2026";
 
 const BACKEND = {
   url: "https://oqncwkwduiniiubklhwk.supabase.co",
@@ -14689,15 +14689,23 @@ function servExtSituacao(s){
   return ["a receber","neutral"];
 }
 
-/* dentistas que aparecem no seletor: o próprio, quem tem serviço lançado e
-   quem tem produção na clínica */
+/* dentistas que aparecem no seletor — v101: SÓ quem é dentista ou
+   dentista-proprietário. O administrador (Luiz) não é dentista e não entra,
+   nem por estar logado, nem por ter cobrança atribuída a ele. */
+const PERFIS_DENTISTA = ["Dentista","DentistaProprietario"];
 function servExtDentistas(){
   const m = new Map();
+  const usuarios = S.usuarios || [];
+  const ehDentista = id => { const u = usuarios.find(x=>x.id===id);
+    return u ? PERFIS_DENTISTA.includes(u.perfil) : null; };   // null = não sei quem é
+  usuarios.filter(u=>PERFIS_DENTISTA.includes(u.perfil) && u.ativo!==false)
+    .forEach(u=>m.set(u.id, u.nome));
   const eu = servExtMeuId();
-  if(eu) m.set(eu, usuario.nome || "Eu");
-  (S.analitico||[]).forEach(a=>{ if(a.dentista_id && !m.has(a.dentista_id)) m.set(a.dentista_id, a.dentista||"—"); });
-  servExtLista().forEach(s=>{ if(s.dentista_id && !m.has(s.dentista_id)){
-    const u = (S.usuarios||[]).find(x=>x.id===s.dentista_id); m.set(s.dentista_id, u?u.nome:"—"); } });
+  if(eu && usuario && PERFIS_DENTISTA.includes(usuario.perfil) && !m.has(eu)) m.set(eu, usuario.nome);
+  (S.analitico||[]).forEach(a=>{ if(a.dentista_id && !m.has(a.dentista_id) && ehDentista(a.dentista_id)!==false)
+    m.set(a.dentista_id, a.dentista||"—"); });
+  servExtLista().forEach(s=>{ if(s.dentista_id && !m.has(s.dentista_id) && ehDentista(s.dentista_id)!==false){
+    const u = usuarios.find(x=>x.id===s.dentista_id); m.set(s.dentista_id, u?u.nome:"—"); } });
   return [...m.entries()];
 }
 const servExtAdmin = () => !!usuario && ["Administrador","DentistaProprietario"].includes(usuario.perfil);
@@ -14782,7 +14790,10 @@ function htmlExternos(){
     return `<div class="card" style="border-color:var(--warn)"><b>Não consegui ler os serviços externos.</b>
       Recarregue a página; se continuar, avise o suporte.</div>`;
   const dents = servExtDentistas();
-  if(!extDent || !dents.some(([id])=>id===extDent)) extDent = servExtMeuId() || (dents[0]||[])[0] || null;
+  if(!extDent || !dents.some(([id])=>id===extDent)){
+    const eu = servExtMeuId();
+    extDent = (eu && dents.some(([id])=>id===eu)) ? eu : ((dents[0]||[])[0] || null);
+  }
   const dent = extDent;
   const nomeDent = (dents.find(([id])=>id===dent)||[])[1] || "dentista";
   const lista = servExtLista().filter(s=>s.dentista_id===dent);
@@ -14904,7 +14915,8 @@ function ligarExternos(){
   const sv = $("#exSalvar");
   if(sv) sv.addEventListener("click", async ()=>{
     const e = extForm || {};
-    const dent = ($("#exDent") && $("#exDent").value) || e.dentista_id || extDent || servExtMeuId();
+    const dent = ($("#exDent") && $("#exDent").value) || e.dentista_id || extDent;
+    if(!dent){ toast("Nenhum dentista cadastrado para lançar o serviço."); return; }
     const clin = $("#exClin").value, proc = $("#exProc").value.trim();
     const valor = numBR($("#exValor").value);
     const rec = $("#exRec").value || null;
