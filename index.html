@@ -487,6 +487,12 @@ a.btn{text-decoration:none;display:inline-flex;align-items:center;justify-conten
 .aba button{flex:1 0 auto;padding:7px 10px;border-radius:8px;font-size:12px;font-weight:600;
   color:var(--ink-2);white-space:nowrap}
 .aba button[aria-selected="true"]{background:var(--surface);color:var(--accent);box-shadow:var(--shadow-sm)}
+/* v100 — barra com muitas abas: botões que descem de linha, todos à vista */
+.aba.botoes{flex-wrap:wrap;overflow:visible;background:none;border:none;padding:0;gap:6px}
+.aba.botoes button{flex:0 0 auto;border:1px solid var(--line);background:var(--surface-2);
+  padding:7px 12px;white-space:nowrap}
+.aba.botoes button[aria-selected="true"]{background:var(--accent);color:var(--accent-ink);
+  border-color:var(--accent);box-shadow:none}
 .painel{display:none;flex-direction:column;gap:12px}
 .painel.on{display:flex}
 .hint-demo{font-size:11.5px;color:var(--ink-3);line-height:1.5;border-top:1px solid var(--line);padding-top:11px}
@@ -1643,7 +1649,7 @@ html[data-toque="sim"] .item:hover{border-color:var(--line)}
 
     <!-- ===== FINANCEIRO ===== -->
     <section class="screen" id="scr-financeiro">
-      <div class="aba naoimprime" role="tablist" id="finAbas" style="margin-bottom:12px">
+      <div class="aba botoes naoimprime" role="tablist" id="finAbas" style="margin-bottom:12px">
         <button role="tab" aria-selected="true"  data-fin="painel">Painel</button>
         <button role="tab" aria-selected="false" data-fin="fluxo">Fluxo de caixa</button>
         <button role="tab" aria-selected="false" data-fin="cobrancas">Cobranças</button>
@@ -2046,7 +2052,7 @@ function enderecoPac(p){
 const UFS_PAC = ["AC","AL","AP","AM","BA","CE","DF","ES","GO","MA","MT","MS","MG",
   "PA","PB","PR","PE","PI","RJ","RN","RS","RO","RR","SC","SP","SE","TO"];
 
-const VERSAO = "v99 · 10/12/2026";
+const VERSAO = "v100 · 10/12/2026";
 
 const BACKEND = {
   url: "https://oqncwkwduiniiubklhwk.supabase.co",
@@ -11484,7 +11490,7 @@ function renderConfig(){
   const abas = abasConfigDe(pend.length);
   if(!abas.some(([k])=>k===cfg.aba)) cfg.aba = (abas[0]||["procedimentos"])[0];
   box.innerHTML = `
-    <div class="aba" role="tablist" style="margin-bottom:12px">
+    <div class="aba botoes" role="tablist" style="margin-bottom:12px">
       ${abas.map(([k,r])=>`<button role="tab" aria-selected="${k===cfg.aba}" data-cfg="${k}">${r}</button>`).join("")}
     </div>
     <div id="cfgCorpo">${cfg.carregando ? '<div class="empty">carregando…</div>' : corpoConfig()}</div>`;
