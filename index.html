@@ -2046,7 +2046,7 @@ function enderecoPac(p){
 const UFS_PAC = ["AC","AL","AP","AM","BA","CE","DF","ES","GO","MA","MT","MS","MG",
   "PA","PB","PR","PE","PI","RJ","RN","RS","RO","RR","SC","SP","SE","TO"];
 
-const VERSAO = "v97 · 09/12/2026";
+const VERSAO = "v98 · 10/12/2026";
 
 const BACKEND = {
   url: "https://oqncwkwduiniiubklhwk.supabase.co",
@@ -2741,8 +2741,13 @@ const DB = {
        navegador de quem está confirmando o pagamento. */
     S.contas = null;
     try{
-      S.contas = await DB.rest("GET","vw_contas_apelido?select=id,apelido,titular_tipo,"+
-        "dono_id,ativa,padrao&order=apelido");
+      /* v98: lê pela função contas_apelido() — a view SECURITY DEFINER
+         disparava alerta crítico no Supabase. Se a função faltar, cai na view. */
+      try{ S.contas = await DB.rest("POST","rpc/contas_apelido", {}); }
+      catch(e){
+        S.contas = await DB.rest("GET","vw_contas_apelido?select=id,apelido,titular_tipo,"+
+          "dono_id,ativa,padrao&order=apelido");
+      }
     }catch(e){ S.contas = null; }
 
     /* O NOME da maquininha não é segredo: a secretária precisa dele para
