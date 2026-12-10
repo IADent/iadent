@@ -2052,7 +2052,7 @@ function enderecoPac(p){
 const UFS_PAC = ["AC","AL","AP","AM","BA","CE","DF","ES","GO","MA","MT","MS","MG",
   "PA","PB","PR","PE","PI","RJ","RN","RS","RO","RR","SC","SP","SE","TO"];
 
-const VERSAO = "v101 · 10/12/2026";
+const VERSAO = "v102 · 10/12/2026";
 
 const BACKEND = {
   url: "https://oqncwkwduiniiubklhwk.supabase.co",
@@ -9982,6 +9982,8 @@ function formParceiroHtml(f){
         <button class="btn primary" style="flex:1" id="paSalvar">${f.id?"Salvar":"Cadastrar parceiro"}</button>
         <button class="btn" id="paCancelar">Cancelar</button>
       </div>
+      ${f.id?`<button class="btn" id="paExcluir" style="color:var(--crit);border-color:color-mix(in srgb,var(--crit) 40%,transparent)">Excluir parceiro</button>
+        <small style="color:var(--ink-3)">Só exclui parceiro sem lançamentos. Com despesas, pedidos ou serviços, mude a Situação para <b>Fora de uso</b>.</small>`:""}
     </div>`;
 }
 
@@ -10017,6 +10019,36 @@ function ligarParceiros(){
   }));
   const cc = $("#paCancelar");
   if(cc) cc.addEventListener("click", ()=>{ parcForm = null; renderParceiros(); });
+  /* v102 — excluir parceiro. Com lançamentos, não: as despesas perderiam o
+     vínculo em silêncio (o banco também recusa, gatilho parceiro_so_apaga_sem_uso). */
+  const px = $("#paExcluir");
+  if(px) px.addEventListener("click", async ()=>{
+    const p = parceiros().find(x=>x.id===parcForm.id); if(!p) return;
+    const r = resumoParceiro(p.id) || {};
+    const nDesp = (S.despesas||[]).filter(d=>d.parceiro_id===p.id).length || Number(r.despesas_diretas||0);
+    const nFix  = (S.despFixas||[]).filter(d=>d.parceiro_id===p.id).length;
+    const nPed  = Number(r.pedidos||0);
+    const nExt  = (S.servExt||[]).filter(s=>s.parceiro_id===p.id).length;
+    const usos = nDesp + nFix + nPed + nExt;
+    if(usos > 0){
+      toast("“"+p.nome+"” tem "+usos+" lançamento(s) — não dá para excluir. Mude a Situação para “Fora de uso”.");
+      const a = $("#paAtivo"); if(a){ a.value = "inativo"; a.focus(); }
+      return;
+    }
+    if(!confirm("Excluir o parceiro “"+p.nome+"”?\n\nO cadastro sai da lista. Não dá para desfazer.")) return;
+    if(MODO==="nuvem"){
+      const ok = await naNuvem(async ()=>{
+        await DB.rest("DELETE","parceiros?id=eq."+p.id);
+        await DB.carregarParceiros();
+      }, "parceiro");
+      if(!ok) return;
+      if(parceiros().some(x=>x.id===p.id)){ toast("O banco não excluiu “"+p.nome+"”. Mude a Situação para “Fora de uso”."); return; }
+    }else{
+      S.parceiros = (S.parceiros&&S.parceiros.length?S.parceiros:JSON.parse(JSON.stringify(PARCEIROS_SEED))).filter(x=>x.id!==p.id);
+      save();
+    }
+    parcForm = null; renderParceiros(); toast("Parceiro “"+p.nome+"” excluído.");
+  });
 
   mascarar("#paTel",  fmtFone);
   mascarar("#paZap",  fmtCel);
@@ -14674,6 +14706,7 @@ const servExtMeuId = () => (MODO==="nuvem" && DB.meuId) ? DB.meuId : (usuario &&
 let extForm = null;        // null fechado · {} novo · {id,...} editando
 let extDent = null;        // dentista em foco (admin escolhe; os outros veem o próprio)
 let extMes = null;         // mês do resumo, "AAAA-MM"
+let extVerExcluidos = false;
 
 const servExtLista = () => (S.servExt||[]);
 const clinicasParceiras = () => parceiros().filter(p=>p.tipo==="Clínica parceira" && p.ativo!==false);
@@ -14682,7 +14715,7 @@ const contasPJ = dent => (contasAtivas()||[]).filter(c=>c.titular_tipo==="pj"
 const nomeParceiro = id => { const p = parceiros().find(x=>x.id===id); return p ? p.nome : "—"; };
 
 function servExtSituacao(s){
-  if(s.cancelado_em) return ["cancelado","neutral"];
+  if(s.cancelado_em) return ["excluído","neutral"];
   if(s.recebido_em)  return ["recebido","ok"];
   if(!s.nf_numero)   return ["NF a emitir","warn"];
   if(s.vencimento && s.vencimento < hojeISO()) return ["atrasado","crit"];
@@ -14796,7 +14829,9 @@ function htmlExternos(){
   }
   const dent = extDent;
   const nomeDent = (dents.find(([id])=>id===dent)||[])[1] || "dentista";
-  const lista = servExtLista().filter(s=>s.dentista_id===dent);
+  const todos = servExtLista().filter(s=>s.dentista_id===dent);
+  const nExcl = todos.filter(s=>s.cancelado_em).length;
+  const lista = extVerExcluidos ? todos : todos.filter(s=>!s.cancelado_em);
   const mesAtual = extMes || hojeISO().slice(0,7);
   const doMes = lista.filter(s=>!s.cancelado_em);
   const recMes = cent(doMes.filter(s=>s.recebido_em && s.recebido_em.slice(0,7)===mesAtual).reduce((a,s)=>a+Number(s.valor),0));
@@ -14824,7 +14859,8 @@ function htmlExternos(){
       <div class="card"${semNf.length?' style="border-color:var(--warn)"':""}><div class="eyebrow">NF a emitir</div><b>${semNf.length}</b></div>
       <div class="card"${atras.length?' style="border-color:var(--crit)"':""}><div class="eyebrow">Atrasados</div><b>${atras.length}</b></div>
     </div>
-    <div class="sec-h" style="margin-top:16px"><h2>Serviços de ${esc(nomeDent)}</h2></div>
+    <div class="sec-h" style="margin-top:16px"><h2>Serviços de ${esc(nomeDent)}</h2>
+      ${nExcl?`<button class="minibtn" id="exVerExcl">${extVerExcluidos?"esconder excluídos":"ver excluídos ("+nExcl+")"}</button>`:""}</div>
     ${lista.length ? lista.map(s=>{ const [rot,cls] = servExtSituacao(s);
       return `<div class="stage" style="margin:4px 0;padding:8px 10px${s.cancelado_em?";opacity:.6":""}">
         <div style="display:flex;gap:8px;align-items:baseline;flex-wrap:wrap">
@@ -14836,10 +14872,10 @@ function htmlExternos(){
           ${s.nf_numero?`<span class="pill neutral">NF ${esc(s.nf_numero)}</span>`:""}
           ${s.recebido_em?`<span class="pill neutral">${fmtData(s.recebido_em)} · ${esc(nomeConta(s.conta_id)||"conta")}</span>`
             :(s.vencimento&&!s.cancelado_em?`<small style="color:var(--ink-3)">previsto ${fmtData(s.vencimento)}</small>`:"")}
-          ${s.cancelado_em?`<small style="color:var(--ink-3)">motivo: ${esc(s.cancelado_motivo||"")}</small>`
+          ${s.cancelado_em?`<small style="color:var(--ink-3)">excluído em ${fmtData(String(s.cancelado_em).slice(0,10))} · motivo: ${esc(s.cancelado_motivo||"")}</small>`
             :`<button class="minibtn" data-exedit="${s.id}">editar</button>
               ${!s.recebido_em?`<button class="minibtn" data-exrec="${s.id}">recebi</button>`:""}
-              <button class="minibtn" data-excanc="${s.id}" style="color:var(--crit)">cancelar</button>`}
+              <button class="minibtn" data-excanc="${s.id}" style="color:var(--crit)">excluir</button>`}
         </div></div>`; }).join("")
       : `<div class="stage">Nenhum serviço externo lançado para ${esc(nomeDent)}.</div>`}
     <div class="sec-h" style="margin-top:18px"><h2>Fluxo de ${esc(nomeDent)}</h2></div>
@@ -14872,6 +14908,8 @@ async function servExtGravar(corpo, id){
 function ligarExternos(){
   const dv = $("#exDentVer");
   if(dv) dv.addEventListener("change", ()=>{ extDent = dv.value; extForm = null; renderFinanceiro(); });
+  const vx = $("#exVerExcl");
+  if(vx) vx.addEventListener("click", ()=>{ extVerExcluidos = !extVerExcluidos; renderFinanceiro(); });
   const mm = $("#exMes");
   if(mm) mm.addEventListener("change", ()=>{ extMes = mm.value || null; renderFinanceiro(); });
   const nv = $("#extNovo");
@@ -14900,16 +14938,16 @@ function ligarExternos(){
     const s = servExtLista().find(x=>x.id===b.dataset.excanc); if(!s) return;
     let motivo = "", aviso = "";
     for(;;){
-      motivo = prompt(aviso + "Motivo do cancelamento (obrigatório):\n\n" + s.procedimento + " — "
+      motivo = prompt(aviso + "Motivo da exclusão (obrigatório):\n\n" + s.procedimento + " — "
         + nomeParceiro(s.parceiro_id) + " — " + fmtBRL(s.valor)
-        + "\n\nO serviço não é apagado: fica cancelado, com o motivo, na auditoria.", motivo);
+        + "\n\nSai da lista e do fluxo. Fica guardado em “ver excluídos”, com o motivo.", motivo);
       if(motivo === null) return;
       motivo = motivo.trim(); if(motivo.length >= 5) break;
       aviso = "⚠ O motivo é obrigatório (mínimo de 5 letras).\n\n";
     }
     const ok = await servExtGravar({cancelado_em:new Date().toISOString(), cancelado_motivo:motivo}, s.id);
     if(ok === false) return;
-    renderFinanceiro(); toast("Serviço cancelado.");
+    renderFinanceiro(); toast("Serviço excluído.");
   }));
 
   const sv = $("#exSalvar");
