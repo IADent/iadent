@@ -2075,7 +2075,7 @@ function enderecoPac(p){
 const UFS_PAC = ["AC","AL","AP","AM","BA","CE","DF","ES","GO","MA","MT","MS","MG",
   "PA","PB","PR","PE","PI","RJ","RN","RS","RO","RR","SC","SP","SE","TO"];
 
-const VERSAO = "v104 · 10/12/2026";
+const VERSAO = "v105 · 17/12/2026";
 
 const BACKEND = {
   url: "https://oqncwkwduiniiubklhwk.supabase.co",
@@ -16841,7 +16841,7 @@ function htmlQuitar(c, falta){
         +r+'</option>').join("")
     + '</select></div></div>'
     + (contasAtivas().length ? '<div class="field" style="margin-top:8px" id="qtContaCampo">'
-        + '<label for="qtConta">Conta recebedora <b style="color:var(--warn)">*</b></label><select id="qtConta">'
+        + '<label for="qtConta">Conta recebedora <b class="conta-ast" style="color:var(--warn)">*</b></label><select id="qtConta">'
         + '<option value="">— escolha a conta —</option>'
         + contasAtivas().map(ct=>'<option value="'+ct.id+'"'+(ct.padrao?" selected":"")+'>'
             + esc(ct.apelido)+'</option>').join("") + '</select>'
@@ -16931,6 +16931,9 @@ function ligarQuitacao(pacId, box){
     planoRascunho = null; quitarAberto = null; renderCaixa(pacId);
   }));
 
+  const qf=$("#qtForma");
+  if(qf){ const aj = ()=>ajustarContaObrig("qt", qf.value, false);
+    qf.addEventListener("change", aj); aj(); }
   const nao=$("#qtNao");
   if(nao) nao.addEventListener("click", ()=>{ quitarAberto=null; renderCaixa(pacId); });
   const ok=$("#qtOk");
@@ -16938,7 +16941,7 @@ function ligarQuitacao(pacId, box){
     const cobId = quitarAberto;
     const v = numBR($("#qtValor").value);
     if(!(v>0)){ toast("Informe o valor recebido."); $("#qtValor").focus(); return; }
-    if(!($("#qtConta") && $("#qtConta").value)){
+    if(!($("#qtConta") && $("#qtConta").value) && $("#qtForma").value!=="dinheiro"){
       const campo = $("#qtContaCampo");
       if(campo){ campo.classList.add("missing"); $("#qtConta").focus(); }
       toast(contasAtivas().length ? "Escolha a conta recebedora."
@@ -17175,6 +17178,30 @@ function renderCaixa(pacId){
    banco), então se corrige item a item. Cobrança sem itens: o valor se
    corrige direto. O banco recalcula a situação (paga/parcial/aberta) e a
    auditoria guarda o antes e o depois com autor e hora. */
+/* v105 — pedido da Thais: "ao editar, só aparece valor e vencimento".
+   A forma de pagamento mora no PAGAMENTO, não na cobrança; o botão
+   "editar" dele ficava pequeno, ao lado do recibo, e passava despercebido.
+   Aqui o Editar lançamentos mostra cada pagamento com forma e parcelas e
+   leva direto ao formulário que muda forma, parcelas, conta e data. */
+function htmlPagamentosNaEdicao(cobId){
+  const pgs = pagamentosDe(cobId);
+  if(!pgs.length) return "";
+  const podeEditar = pode("despesas");
+  return `<div class="eyebrow" style="margin-top:2px">Pagamentos recebidos — forma e parcelas</div>
+    <div style="display:flex;flex-direction:column;gap:6px">${pgs.map(pg=>{
+      const n = Number(pg.parcelas||1);
+      return `<div class="stage" style="margin:0;padding:8px 10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+        <b>${fmtBRL(pg.valor)}</b>
+        <span class="pill neutral">${ROTULO_FORMA[pg.forma_enum]||pg.forma_enum||"—"}${
+          pg.forma_enum==="credito" ? (n>1?` em ${n}×`:" à vista") : ""}</span>
+        <span class="mono" style="font-size:11px;color:var(--ink-3)">${fmtData((pg.pago_em||"").slice(0,10))}</span>
+        ${podeEditar?`<button class="minibtn" data-ccpg="${pg.id}" style="margin-left:auto">Alterar forma de pagamento</button>`:""}
+      </div>`;}).join("")}</div>
+    <small style="color:var(--ink-3)">${podeEditar
+      ? "Forma, parcelas, conta e data se alteram no pagamento. As parcelas a receber são recalculadas e a alteração pede justificativa."
+      : "Para mudar a forma de pagamento, peça ao financeiro ou ao administrador."}</small>`;
+}
+
 function formCorrigirCobranca(pacId, cobId){
   const cob = (S.cobrancas||[]).find(x=>x.id===cobId); if(!cob) return;
   const itens = (S.cobItens||[]).filter(x=>x.cobranca_id===cobId).sort((a,b)=>a.ordem-b.ordem);
@@ -17227,6 +17254,7 @@ function formCorrigirCobranca(pacId, cobId){
         <small style="color:var(--ink-3)">${ehProprietario()
           ? "Serviço que não foi feito: use <b>excluir item</b> — a justificativa fica no relatório de exclusões."
           : "Serviço que não foi feito sai por exclusão, que é do dentista-proprietário — peça a ele."}</small>`:""}
+      ${htmlPagamentosNaEdicao(cobId)}
       <div id="ccAviso" class="stage"></div>
       <div class="row"><button class="btn primary" style="flex:1" id="ccSalvar">Salvar correção</button>
         <button class="btn" id="ccCancelar">Cancelar</button></div>
@@ -17257,6 +17285,8 @@ function formCorrigirCobranca(pacId, cobId){
   avisar();
 
   $("#ccCancelar").addEventListener("click", ()=>{ c.hidden = true; });
+  c.querySelectorAll("button[data-ccpg]").forEach(b=>b.addEventListener("click", ()=>
+    formPagamento(pacId, cobId, b.dataset.ccpg)));
   c.querySelectorAll("button[data-ccdel]").forEach(b=>b.addEventListener("click", ()=>{
     const x = itens.find(i=>String(i.id)===b.dataset.ccdel); if(!x) return;
     if(!ehProprietario()){
@@ -17336,7 +17366,7 @@ function htmlPagamento(pg, ver){
       <button class="minibtn" data-nf="${pg.id}">${pg.nota_fiscal?"Ver dados da NF":"Dados para a NF"}</button>
       <span class="mono" style="font-size:11px;color:var(--ink-3)">${fmtData((pg.pago_em||"").slice(0,10))}${
         pg.nsu?" · NSU "+pg.nsu:""}</span>
-      ${pode("despesas")?`<button class="minibtn" data-pgcorr="${pg.id}" data-cob="${pg.cobranca_id}">editar</button>
+      ${pode("despesas")?`<button class="minibtn" data-pgcorr="${pg.id}" data-cob="${pg.cobranca_id}" title="Valor, forma de pagamento, parcelas, data e conta">editar pagamento</button>
         <button class="minibtn" data-pgexcl="${pg.id}" style="color:var(--crit)">${ROTULO_EXCLUIR()}</button>`:""}
     </div>
     ${ver?`<div style="margin-top:5px;font-size:12px;color:var(--ink-2)">
@@ -17744,6 +17774,24 @@ function formCobranca(pacId){
   });
 }
 
+/* v105 — conta recebedora: obrigatória, menos em dinheiro. Mesma regra no
+   banco (pagamento_exige_conta). pre = "pg" (Registrar pagamento) ou "qt"
+   (Está pago). semContaAntigo: edição de recebimento antigo sem conta. */
+function ajustarContaObrig(pre, forma, semContaAntigo){
+  const campo = $("#"+pre+"ContaCampo"); if(!campo) return;
+  const din = forma === "dinheiro";
+  const ast = campo.querySelector(".conta-ast"); if(ast) ast.hidden = din;
+  const s = campo.querySelector(".conta-obrig");
+  if(din){
+    campo.classList.remove("missing");
+    if(s) s.textContent = "Em dinheiro a conta é opcional — deixe em branco se o dinheiro ficou no caixa.";
+  }else if(s){
+    s.textContent = semContaAntigo
+      ? "Este recebimento está sem conta. Escolha a conta recebedora (pede justificativa)."
+      : "Obrigatório: escolha em qual conta o dinheiro entrou.";
+  }
+}
+
 function formPagamento(pacId, cobId, pgId){
   const cob = (S.cobrancas||[]).find(x=>x.id===cobId); if(!cob) return;
   /* v90 — com pgId o mesmo formulário corrige um pagamento já lançado */
@@ -17786,7 +17834,7 @@ function formPagamento(pacId, cobId, pgId){
             `<option value="${m.id}"${m.padrao?" selected":""}>${m.apelido}${
               m.marca?" · "+m.marca:""}${m.modelo?" · "+m.modelo:""}</option>`).join("")}</select></div>
       </div>
-      ${contasAtivas().length?`<div class="field" id="pgContaCampo"><label for="pgConta">Conta recebedora <b style="color:var(--warn)">*</b></label>
+      ${contasAtivas().length?`<div class="field" id="pgContaCampo"><label for="pgConta">Conta recebedora <b class="conta-ast" style="color:var(--warn)">*</b></label>
         <select id="pgConta">
           <option value="">— escolha a conta —</option>
           ${contasAtivas().map(ct=>`<option value="${ct.id}"${ct.padrao?" selected":""}>${
@@ -17856,6 +17904,9 @@ function formPagamento(pacId, cobId, pgId){
     const temMaquina = maquininhas().filter(m=>m.ativa!==false).length > 0;
     const naMaquina = temMaquina && (credito || forma==="debito" || forma==="pix");
     const abriuCredito = credito && $("#pgCredito").hidden;
+    /* v105 — pedido da Thais: em dinheiro a conta recebedora é opcional
+       (o dinheiro pode ficar no caixa físico, sem passar por banco). */
+    ajustarContaObrig("pg", forma, !!edit && !edit.conta_id);
     $("#pgCredito").hidden = !credito;
     $("#pgMaqBox").hidden = !naMaquina;
     const nf = $("#pgNF");
@@ -17932,7 +17983,7 @@ function formPagamento(pacId, cobId, pgId){
     /* v96 — conta recebedora é obrigatória no recebimento novo. Na edição de
        um recebimento antigo sem conta, avisa mas não trava: escolher a conta
        ali conta como edição de valor e pede justificativa. */
-    if(!d.conta && !edit){
+    if(!d.conta && !edit && forma!=="dinheiro"){
       const campo = $("#pgContaCampo");
       if(campo){ campo.classList.add("missing"); $("#pgConta").focus(); }
       toast(contasAtivas().length ? "Escolha a conta recebedora."
